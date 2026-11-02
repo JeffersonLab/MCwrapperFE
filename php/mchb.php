@@ -87,6 +87,22 @@ foreach (array("MCOverlord", "MCDrone", "MCSubmitter") as $hbTable) {
 }
 $data["hb"]=$hb;
 
+// MCLogLibrarian keeps one row per process and bumps LastBeat every poll
+$data["librarian"] = null;
+try {
+    $libRes = $conn->query("SELECT Host, Status, Busy, TIMESTAMPDIFF(SECOND, LastBeat, NOW()) AS beat,
+        TIMESTAMPDIFF(SECOND, StartTime, NOW()) AS up FROM MCLibrarian ORDER BY LastBeat DESC LIMIT 1");
+    if ($libRes && ($r = $libRes->fetch_assoc())) {
+        $q = $conn->query("SELECT COUNT(*) n, TIMESTAMPDIFF(SECOND, MIN(Creation_Time), NOW()) oldest FROM LogRequests WHERE Status = 'queued'");
+        $qr = $q ? $q->fetch_assoc() : null;
+        $data["librarian"] = array("host" => $r["Host"], "status" => $r["Status"], "busy" => intval($r["Busy"]),
+            "beat" => intval($r["beat"]), "up" => intval($r["up"]),
+            "queued" => $qr ? intval($qr["n"]) : 0, "oldestQueued" => ($qr && $qr["oldest"] !== null) ? intval($qr["oldest"]) : null);
+    }
+} catch (Throwable $e) {
+    // table not created yet: the card shows "no heartbeats"
+}
+
 $conn->close();
 
 echo json_encode($data);

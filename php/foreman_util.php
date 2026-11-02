@@ -133,6 +133,57 @@ function RecallProject($conn)
      $conn->close();
      return "FLAGGING PROJECT FOR RECALL";
 }
+function ResumeProject($conn)
+{
+    if (!$conn) {
+    die("Connection failed: " . mysqli_connect_error());
+    }
+
+    $projID = intval($_GET["projID"]);
+    $stmt = $conn->prepare("SELECT (SELECT COUNT(*) FROM Jobs WHERE Project_ID=?) FROM Project WHERE ID=?");
+    $stmt->bind_param("ii", $projID, $projID);
+    $stmt->execute();
+    $stmt->store_result();
+    if ($stmt->num_rows == 0) {
+        $stmt->close();
+        $conn->close();
+        return "Project " . $projID . " not found";
+    }
+    $njobs = 0;
+    $stmt->bind_result($njobs);
+    $stmt->fetch();
+    $stmt->close();
+
+    // no Jobs rows means it never dispatched: AutoLaunch only tests/dispatches Tested=0 with Dispatched_Time NULL
+    if ($njobs == 0) {
+        $stmt = $conn->prepare("UPDATE Project SET Tested=0, Is_Dispatched='0', Dispatched_Time=NULL, Completed_Time=NULL, Notified=NULL WHERE ID=?");
+        $stmt->bind_param("i", $projID);
+        $stmt->execute();
+        $stmt->close();
+        $conn->close();
+        return "Project " . $projID . " was never dispatched; queued for test and dispatch";
+    }
+
+    // Tested=0: AutoLaunch retests (no re-dispatch since Jobs exist); a pass sets Tested=1, then
+    // RetryAllJobs re-runs removed/failed jobs (needs Is_Dispatched=1.0, Completed_Time NULL) and
+    // MCSubmitter launches never-submitted jobs (needs Notified NULL, IsActive=1)
+    $conn->autocommit(false);
+    $stmt = $conn->prepare("UPDATE Jobs SET IsActive=1 WHERE Project_ID=?");
+    $stmt->bind_param("i", $projID);
+    $ok = $stmt->execute();
+    $stmt->close();
+    $stmt = $conn->prepare("UPDATE Project SET Tested=0, Is_Dispatched='1.0', Completed_Time=NULL, Notified=NULL WHERE ID=?");
+    $stmt->bind_param("i", $projID);
+    $ok = $stmt->execute() && $ok;
+    $stmt->close();
+    if ($ok) {
+        $conn->commit();
+    } else {
+        $conn->rollback();
+    }
+    $conn->close();
+    return $ok ? "Resuming project " . $projID . ": queued for retest; once it passes, removed/failed jobs are retried and unsubmitted jobs launched" : "Resume failed";
+}
 function CopyProject()
 {
     return "https://halldweb-rh9.jlab.org/gluex_sim/SubmitSim.html?mod=2&prefill=" . intval($_GET["projID"]) ;
@@ -224,7 +275,13 @@ while ($frow = $fresult->fetch_assoc()) {
 #print_r($fresult->fetch);
 //$rconn->close();
 
-if (in_array($_SERVER['PHP_AUTH_USER'],$foremen,TRUE))
+// rh9 auth sets REMOTE_USER (possibly user@REALM) rather than PHP_AUTH_USER
+$authUser = "";
+foreach (array('PHP_AUTH_USER', 'REMOTE_USER', 'REDIRECT_REMOTE_USER') as $k) {
+    if (!empty($_SERVER[$k])) { $authUser = preg_replace('/@.*$/', '', (string)$_SERVER[$k]); break; }
+}
+
+if (in_array($authUser,$foremen,TRUE))
 {   $out="";
     if($_GET["Mode"] == 'NotifyComplete')
     {
@@ -241,6 +298,10 @@ if (in_array($_SERVER['PHP_AUTH_USER'],$foremen,TRUE))
     else if($_GET["Mode"]=="Recall")
     {
         $out=RecallProject($conn);
+    }
+    else if($_GET["Mode"]=="Resume")
+    {
+        $out=ResumeProject($conn);
     }
     else if($_GET["Mode"]=="DeclareComplete")
     {

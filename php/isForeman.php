@@ -3,10 +3,13 @@ require_once "readerConnection.php";
 
 $defaultFont = '"Geist", sans-serif';
 $userFonts = array(
-    "tbritton" => 'Creepster',
-    "roark" => '"Comic Sans MS", cursive'
+    "example" => '"Comic Sans MS", cursive'
 );
-$username = isset($_SERVER['PHP_AUTH_USER']) ? $_SERVER['PHP_AUTH_USER'] : "";
+$username = "";
+// rh9 auth sets REMOTE_USER (possibly user@REALM) rather than PHP_AUTH_USER
+foreach (array('PHP_AUTH_USER', 'REMOTE_USER', 'REDIRECT_REMOTE_USER') as $k) {
+    if (!empty($_SERVER[$k])) { $username = preg_replace('/@.*$/', '', (string)$_SERVER[$k]); break; }
+}
 $font = isset($userFonts[$username]) ? $userFonts[$username] : $defaultFont;
 $sillyFonts = array(
     "Bangers",
@@ -64,7 +67,8 @@ $isForeman = in_array($username, $foremen, TRUE);
 if (isset($_GET['profile']) && $_GET['profile'] === '1')
 {
     header('Content-Type: application/json');
-    echo json_encode(array("foreman" => $isForeman ? 1 : 0, "font" => $font, "webFont" => $webFont));
+    echo json_encode(array("foreman" => $isForeman ? 1 : 0, "font" => $font, "webFont" => $webFont,
+        "logs" => $isForeman ? 1 : 0));
     return;
 }
 if ($isForeman)

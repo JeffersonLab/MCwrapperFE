@@ -48,6 +48,37 @@ if ($search !== "") {
     $where = " AND (" . implode(" OR ", $parts) . ")";
 }
 
+// same buckets as AttemptStatus() in Dashboard.html
+$groupExpr = "CASE
+    WHEN Attempts.Status IN ('4','44','succeeded') AND Attempts.ExitCode > 0 THEN 'failed'
+    WHEN Attempts.Status = 'problem' THEN 'failed'
+    WHEN Attempts.Status IN ('4','44','succeeded') THEN 'completed'
+    WHEN Attempts.Status = '1' THEN 'idle'
+    WHEN Attempts.Status = '2' THEN 'running'
+    WHEN Attempts.Status = '3' THEN 'removed'
+    WHEN Attempts.Status = '5' THEN 'held'
+    WHEN Attempts.Status = '6' THEN 'transferring'
+    WHEN Attempts.Status = '7' THEN 'suspended'
+    ELSE 'other' END";
+$groups = array("failed", "completed", "idle", "running", "removed", "held", "transferring", "suspended", "other");
+$group = isset($_REQUEST["statusGroup"]) ? $_REQUEST["statusGroup"] : "all";
+if (in_array($group, $groups, true)) {
+    $where .= " AND ($groupExpr) = '$group'";
+}
+
+// per-status counts over the whole project (ignoring search and the chip filter), only when asked for
+$counts = null;
+if (!empty($_REQUEST["statusCounts"])) {
+    $counts = array("all" => 0);
+    $cr = $conn->query("SELECT $groupExpr AS g, COUNT(*) n $from GROUP BY g");
+    if ($cr) {
+        while ($r = $cr->fetch_assoc()) {
+            $counts[$r["g"]] = intval($r["n"]);
+            $counts["all"] += intval($r["n"]);
+        }
+    }
+}
+
 $sql = "SELECT SQL_CALC_FOUND_ROWS Attempts.Start_Time, Attempts.BatchJobID, Attempts.Status, Attempts.ExitCode,
                Attempts.ProgramFailed, Attempts.WallTime, Jobs.IsActive, Jobs.RunNumber, Jobs.NumEvts,
                Jobs.FileNumber, Jobs.DataVerified
@@ -65,16 +96,20 @@ $fr = $conn->query("SELECT FOUND_ROWS() n");
 if ($fr) $filtered = intval($fr->fetch_assoc()["n"]);
 
 $total = $filtered;
-if ($where !== "") {
+if ($counts !== null) {
+    $total = $counts["all"];
+} elseif ($where !== "") {
     $tr = $conn->query("SELECT COUNT(*) n $from");
     if ($tr) $total = intval($tr->fetch_assoc()["n"]);
 }
 $conn->close();
 
-echo json_encode(array(
+$out = array(
     "draw" => $draw,
     "recordsTotal" => $total,
     "recordsFiltered" => $filtered,
     "data" => $data
-));
+);
+if ($counts !== null) $out["statusCounts"] = $counts;
+echo json_encode($out);
 ?>
