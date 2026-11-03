@@ -479,7 +479,8 @@
             ? "Failures " + (h.window.bucketSec >= 86400 ? h.buckets[selIdx].t.substr(5, 5) : h.buckets[selIdx].t.substr(5)) + hint("click bar to release")
             : "Failure causes" + (values.length ? hint(healthTracked === null ? "click to track" : "click again to stop") : "")));
         // hover shows the full cause name (legend labels may be truncated); text+hoverinfo works in this Plotly 1.36
-        Plotly.react("healthPie", [{type: "pie", labels: shortLabels, values: values, hole: 0.45, sort: false,
+        // an empty pie trace crashes Plotly 1.36 (castOption on a slice with no points), so draw none
+        Plotly.react("healthPie", values.length === 0 ? [] : [{type: "pie", labels: shortLabels, values: values, hole: 0.45, sort: false,
             domain: pieDomain,
             text: labels.map(function(l, i){ return l + "<br>" + FmtNum(values[i]); }),
             textinfo: "percent", textposition: "inside", insidetextorientation: "horizontal",
@@ -759,6 +760,7 @@
     }
     function InitLogReqs()
     {
+        document.getElementById("ctxLogsSep").style.display = canLogs ? "" : "none";
         document.getElementById("ctxRetrieveLogs").style.display = canLogs ? "" : "none";
         document.getElementById("ctxAnalyzeLogs").style.display = canLogs ? "" : "none";
         if(!canLogs)
@@ -2640,11 +2642,14 @@ function GetNews()
     <div class="ctx-head" id="cntnr_contextHeader"></div>
     <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('CopyProject')">Copy Project</button>
     <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('MC.config')">Get MC.config File</button>
-    <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('NotifyComplete')">Notify Complete</button>
+    <div class="ctx-sep"></div>
     <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('ReTest')">Retest Project</button>
     <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('Recall')">Suspend Project</button>
     <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('Resume')">Resume Project</button>
+    <div class="ctx-sep"></div>
+    <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('NotifyComplete')">Notify Complete</button>
     <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('DeclareComplete')">Declare Project Complete</button>
+    <div class="ctx-sep" id="ctxLogsSep" style="display:none"></div>
     <button type="button" class="ctx-item" role="menuitem" id="ctxRetrieveLogs" style="display:none" onclick="DoMenu('RetrieveLogs')">Retrieve Logs</button>
     <button type="button" class="ctx-item" role="menuitem" id="ctxAnalyzeLogs" style="display:none" onclick="DoMenu('AnalyzeLogs')">Analyze Logs</button>
     <div class="ctx-sep"></div>
