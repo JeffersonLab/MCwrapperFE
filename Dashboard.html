@@ -8,7 +8,7 @@
 </head>
 
 <link rel="stylesheet" type="text/css" href="./css/animations.css"/>
-<link rel="stylesheet" type="text/css" href="./css/Dashboard.css?v=15"/>
+<link rel="stylesheet" type="text/css" href="./css/Dashboard.css?v=20"/>
 <link href="https://code.jquery.com/ui/1.10.4/themes/ui-lightness/jquery-ui.css" rel="stylesheet">
 <script src="./js/jquery-3.3.1.min.js" type="text/javascript"></script>
 <script src="./js/jquery-ui.js"></script>
@@ -50,6 +50,7 @@
         var return_code="";
         var foreman=false;
         var canLogs=false; // may queue LogRequests (isForeman.php decides)
+        var canAnalyze=false; // may also ask for AI analysis (foremen)
 
         var MakeProjectTable_lock=true;
         var news_lock=false;
@@ -659,7 +660,7 @@
             }).always(function(){ PollLogReqs(); });
         }, now ? 1000 : 10000);
     }
-    // the list unfurls under the Librarian heartbeat card, which toggles it
+    // the list unfurls under the Librarian heartbeat card, which toggles it; a double-click opens the archive modal
     function RenderLogReqs()
     {
         var box = document.getElementById("logReqBox"), card = document.getElementById("hb-librarian");
@@ -669,19 +670,17 @@
         {
             box.hidden = true;
             card.removeAttribute("data-reqs");
-            card.removeAttribute("role");
-            card.removeAttribute("tabindex");
             card.removeAttribute("aria-expanded");
             name.textContent = "Librarian";
+            name.title = "double-click for all available log bundles";
             return;
         }
         var pending = ids.filter(function(id){ return LogReqPending(logReqs[id]); }).length;
         card.setAttribute("data-reqs", "");
-        card.setAttribute("role", "button");
-        card.setAttribute("tabindex", "0");
         card.setAttribute("aria-expanded", logReqsOpen ? "true" : "false");
         name.textContent = "Librarian " + (logReqsOpen ? "\u25be" : "\u25b8") + " " + (pending ? pending + "/" : "") + ids.length;
-        name.title = (pending ? pending + " of " : "") + ids.length + " log requests " + (pending ? "pending" : "") + " \u00b7 click to " + (logReqsOpen ? "hide" : "show");
+        name.title = (pending ? pending + " of " : "") + ids.length + " log requests " + (pending ? "pending" : "") + " \u00b7 click to " + (logReqsOpen ? "hide" : "show")
+            + " \u00b7 double-click for all available log bundles";
         box.hidden = !logReqsOpen;
         if(!logReqsOpen)
             return;
@@ -727,42 +726,239 @@
             }
             if(q.Status === "done" && q.ResultPath)
             {
-                var actions = document.createElement("div"), dl = document.createElement("a"), cp = document.createElement("button");
-                actions.className = "logreq-actions";
-                dl.href = "./php/downloadLogs.php?id=" + encodeURIComponent(id);
-                dl.textContent = "\u2913 tar";
-                dl.title = "Download " + q.ResultPath.replace(/^.*\//, "");
-                // deferred so the link's own navigation (the download) starts before the row disappears
-                dl.addEventListener("click", function(){
+                var actions = LogBundleActions(id, path, q.ResultPath.replace(/^.*\//, ""), function(){
+                    // deferred so the download starts before the row disappears
                     setTimeout(function(){ delete logReqs[id]; SaveLogReqs(); }, 500);
                 });
-                cp.type = "button";
-                cp.textContent = "copy path";
-                cp.title = path;
-                cp.onclick = function(){
-                    if(navigator.clipboard)
-                        navigator.clipboard.writeText(path).then(function(){ cp.textContent = "copied"; });
-                };
-                actions.appendChild(dl);
-                actions.appendChild(cp);
+                if(CanAnalyze(q.AnalysisRequested))
+                    actions.appendChild(AnalyzeButton(id, String(q.desc).replace(/^AI: /, ""), q.SubmitHost, q.ResultPath));
                 row.appendChild(actions);
             }
             box.appendChild(row);
         });
     }
+    // never analyzed (0) or the analysis failed (-1)
+    function CanAnalyze(stage)
+    {
+        return canLogs && canAnalyze && (Number(stage) === 0 || Number(stage) === -1);
+    }
+    // AI analysis of a result file the librarian already shipped; tracked like any AI request
+    function AnalyzeButton(id, desc, host, resultPath)
+    {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.textContent = "AI analyze";
+        b.title = "Email yourself an AI analysis of R" + id;
+        b.onclick = function(){
+            if(!confirm("Analyze logs: R" + id + " (" + desc + ")?"))
+                return;
+            b.disabled = true;
+            $.ajax({url: "./php/requestLogs.php", method: "POST", data: {analyzeID: id}, dataType: "json",
+                    headers: {"X-Requested-With": "XMLHttpRequest"}})
+                .done(function(){
+                    logReqs[id] = $.extend(logReqs[id] || {SubmitHost: host, Status: "done", ResultPath: resultPath},
+                        {desc: "AI: " + desc, AnalysisRequested: 1});
+                    logReqsOpen = true;
+                    SaveLogReqs();
+                    PollLogReqs(true);
+                    if(logArchiveOpen)
+                        LoadLogArchive();
+                })
+                .fail(function(x){
+                    b.disabled = false;
+                    alert("AI analysis request failed: " + ((x.responseJSON && x.responseJSON.error) || x.status || "network error"));
+                });
+        };
+        return b;
+    }
+    function LogBundleActions(id, path, fileName, onDownload)
+    {
+        var actions = document.createElement("div"), cp = document.createElement("button");
+        actions.className = "logreq-actions";
+        if(id !== null)
+        {
+            var dl = document.createElement("a"), icon = document.createElement("span");
+            dl.href = "./php/downloadLogs.php?id=" + encodeURIComponent(id);
+            icon.className = "save-icon";
+            icon.setAttribute("aria-hidden", "true");
+            dl.appendChild(icon);
+            dl.appendChild(document.createTextNode(" tar"));
+            dl.title = "Download " + fileName;
+            dl.addEventListener("click", function(e){
+                e.preventDefault();
+                DownloadBundle(id, onDownload);
+            });
+            actions.appendChild(dl);
+        }
+        cp.type = "button";
+        cp.textContent = "copy path";
+        cp.title = path;
+        cp.onclick = function(){
+            if(navigator.clipboard)
+                navigator.clipboard.writeText(path).then(function(){ cp.textContent = "copied"; });
+        };
+        actions.appendChild(cp);
+        return actions;
+    }
+    // the bundle can be purged at any time, so check first: a failed direct download would replace the dashboard
+    function DownloadBundle(id, onDownload)
+    {
+        $.ajax({url: "./php/downloadLogs.php", data: {id: id, check: 1}, dataType: "text", cache: false})
+            .done(function(){
+                window.location.href = "./php/downloadLogs.php?id=" + encodeURIComponent(id);
+                if(onDownload)
+                    onDownload();
+            })
+            .fail(function(x){
+                alert("Cannot download R" + id + ": " + (x.responseText || x.status || "network error"));
+                if(logArchiveOpen)
+                    LoadLogArchive();
+            });
+    }
+
+    var logArchiveOpen = false, logArchive = null, logArchiveTimer = null, logArchiveSeq = 0, LOG_ARCHIVE_POLL_MS = 30000;
+    function FmtBytes(n)
+    {
+        var u = ["B", "KB", "MB", "GB", "TB"], i = 0;
+        for(; n >= 1024 && i < u.length - 1; i++)
+            n /= 1024;
+        return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + " " + u[i];
+    }
+    function SetLogArchive(open)
+    {
+        var modal = document.getElementById("logArchiveModal");
+        logArchiveOpen = open;
+        logArchiveSeq++;
+        clearTimeout(logArchiveTimer);
+        logArchive = null;
+        $(document).off(".logarchive");
+        modal.hidden = !open;
+        if(!open)
+        {
+            document.getElementById("hb-librarian").focus({preventScroll: true});
+            return;
+        }
+        RenderLogArchive();
+        LoadLogArchive();
+        document.getElementById("logArchiveSearch").value = "";
+        document.getElementById("logArchiveSearch").focus({preventScroll: true});
+        $(document).on("keydown.logarchive", function(e){ if(e.key === "Escape") SetLogArchive(false); });
+    }
+    // polled while open so purged bundles drop out
+    function LoadLogArchive()
+    {
+        clearTimeout(logArchiveTimer);
+        if(!logArchiveOpen)
+            return;
+        var seq = logArchiveSeq;
+        var next = function(){ logArchiveTimer = setTimeout(LoadLogArchive, LOG_ARCHIVE_POLL_MS); };
+        if(!PollAllowed())
+            return next();
+        $.getJSON("./php/logArchive.php").done(function(r){
+            if(seq === logArchiveSeq) logArchive = r;
+        }).fail(function(x){
+            if(seq === logArchiveSeq) logArchive = {error: (x.responseJSON && x.responseJSON.error) || x.status || "network error"};
+        }).always(function(){
+            if(seq !== logArchiveSeq)
+                return;
+            RenderLogArchive();
+            next();
+        });
+    }
+    function RenderLogArchive()
+    {
+        var box = document.getElementById("logArchiveList"), files = logArchive && logArchive.files;
+        // "R12" or "12": request numbers containing the digits
+        var q = document.getElementById("logArchiveSearch").value.trim().replace(/^r/i, "");
+        var shown = files && q ? files.filter(function(f){ return String(f.id).indexOf(q) >= 0; }) : files;
+        $(box).empty();
+        document.getElementById("logArchiveTitle").textContent = "Available bundles"
+            + (files ? " (" + (q ? shown.length + " of " : "") + (logArchive.total > files.length ? files.length + " of " + logArchive.total : files.length) + ")" : "");
+        function note(text)
+        {
+            var d = document.createElement("div");
+            d.className = "logreq-desc";
+            d.textContent = text;
+            box.appendChild(d);
+        }
+        if(!logArchive)
+            return note("loading\u2026");
+        if(logArchive.error)
+            return note("unavailable (" + logArchive.error + ")");
+        if(!files.length)
+            return note("no log bundles on disk");
+        if(!shown.length)
+            return note("no bundle matches R" + q);
+        shown.forEach(function(f){
+            var row = document.createElement("div"), top = document.createElement("div");
+            var idEl = document.createElement("span"), st = document.createElement("span");
+            var desc = document.createElement("div"), who = document.createElement("div");
+            row.className = "logreq done archived";
+            row.title = f.name + (f.desc ? "\n" + f.desc : "") + (f.by ? "\nrequested by " + f.by + " on " + f.host : "")
+                + (f.completed ? "\nfinished " + f.completed : "") + "\n" + f.path;
+            top.className = "logreq-top";
+            idEl.textContent = "R" + f.id;
+            st.className = "logreq-st";
+            st.textContent = f.nAttempts !== null && f.nAttempts !== undefined ? FmtNum(f.nAttempts) + " logs" : FmtBytes(f.size);
+            top.appendChild(idEl);
+            top.appendChild(st);
+            desc.className = "logreq-desc";
+            desc.textContent = f.desc || f.name;
+            who.className = "logreq-desc";
+            who.textContent = (f.by ? f.by + " \u00b7 " : "") + FmtBytes(f.size) + " \u00b7 " + (f.completed || f.mtime);
+            row.appendChild(top);
+            row.appendChild(desc);
+            row.appendChild(who);
+            if(AI_STAGES[f.ai])
+            {
+                var ai = document.createElement("div");
+                ai.className = "logreq-desc";
+                ai.textContent = AI_STAGES[f.ai];
+                row.appendChild(ai);
+            }
+            var actions = LogBundleActions(f.downloadable ? f.id : null, f.path, f.name);
+            if(f.downloadable && CanAnalyze(f.ai))
+                actions.appendChild(AnalyzeButton(f.id, f.desc || f.name, f.host, f.path));
+            row.appendChild(actions);
+            box.appendChild(row);
+        });
+    }
+    // a double-click is click, click, dblclick: the dblclick undoes the first click's toggle, then opens the archive
+    var logReqClickUndo = null;
     function ToggleLogReqs(e)
     {
-        if(!this.hasAttribute("data-reqs") || (e.type === "keydown" && e.key !== "Enter" && e.key !== " "))
+        if(e.type === "keydown" && e.key !== "Enter" && e.key !== " ")
+            return;
+        if(e.type === "click" && e.detail > 1)
+            return;
+        logReqClickUndo = null;
+        if(e.type === "keydown" && e.shiftKey)
+        {
+            e.preventDefault();
+            SetLogArchive(true);
+            return;
+        }
+        if(!this.hasAttribute("data-reqs"))
             return;
         e.preventDefault();
         logReqsOpen = !logReqsOpen;
         SaveLogReqs();
+        logReqClickUndo = function(){ logReqsOpen = !logReqsOpen; SaveLogReqs(); };
+    }
+    function OnLibrarianDblClick(e)
+    {
+        e.preventDefault();
+        if(window.getSelection)
+            window.getSelection().removeAllRanges();
+        if(logReqClickUndo)
+            logReqClickUndo();
+        logReqClickUndo = null;
+        SetLogArchive(true);
     }
     function InitLogReqs()
     {
-        document.getElementById("ctxLogsSep").style.display = canLogs ? "" : "none";
-        document.getElementById("ctxRetrieveLogs").style.display = canLogs ? "" : "none";
-        document.getElementById("ctxAnalyzeLogs").style.display = canLogs ? "" : "none";
+        document.querySelectorAll(".logs-only").forEach(function(el){ el.style.display = canLogs ? "" : "none"; });
+        document.querySelectorAll(".analyze-only").forEach(function(el){ el.style.display = canLogs && canAnalyze ? "" : "none"; });
         if(!canLogs)
             return;
         try
@@ -772,8 +968,16 @@
         }
         catch(err) { logReqs = {}; }
         var card = document.getElementById("hb-librarian");
+        card.setAttribute("data-logs", "");
+        card.setAttribute("role", "button");
+        card.setAttribute("tabindex", "0");
         card.addEventListener("click", ToggleLogReqs);
         card.addEventListener("keydown", ToggleLogReqs);
+        card.addEventListener("dblclick", OnLibrarianDblClick);
+        card.addEventListener("contextmenu", function(e){
+            e.preventDefault();
+            OpenCtxMenu(document.getElementById("librarianMenu"), "Librarian", e.clientX, e.clientY);
+        });
         RenderLogReqs();
         PollLogReqs(true);
     }
@@ -1578,6 +1782,7 @@ function checkForeman()
             return;
         foreman = profile.foreman;
         canLogs = profile.logs === 1;
+        canAnalyze = profile.analyze === 1;
         InitLogReqs();
         if(typeof profile.font === "string" && profile.font.trim())
         {
@@ -2576,7 +2781,7 @@ function GetNews()
                         <input type="datetime-local" id="healthTo" class="health-range">
                         <button type="button" class="health-range" onclick="ApplyHealthCustom()">Go</button>
                     </span>
-                    <button type="button" class="health-range" onclick="SaveHealthPng()" title="Save the Health panel as a PNG">&#x2913; PNG</button>
+                    <button type="button" class="health-range" onclick="SaveHealthPng()" title="Save the Health panel as a PNG"><span class="save-icon" aria-hidden="true"></span> PNG</button>
                     <span class="health-foot" id="healthFoot">loading&hellip;</span></div>
                 <div class="health-kpis">
                     <div class="health-kpi" id="hk-success"><div class="lbl">Success</div><div class="val">&ndash;</div><div class="sub"></div></div>
@@ -2649,9 +2854,9 @@ function GetNews()
     <div class="ctx-sep"></div>
     <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('NotifyComplete')">Notify Complete</button>
     <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('DeclareComplete')">Declare Project Complete</button>
-    <div class="ctx-sep" id="ctxLogsSep" style="display:none"></div>
-    <button type="button" class="ctx-item" role="menuitem" id="ctxRetrieveLogs" style="display:none" onclick="DoMenu('RetrieveLogs')">Retrieve Logs</button>
-    <button type="button" class="ctx-item" role="menuitem" id="ctxAnalyzeLogs" style="display:none" onclick="DoMenu('AnalyzeLogs')">Analyze Logs</button>
+    <div class="ctx-sep logs-only" style="display:none"></div>
+    <button type="button" class="ctx-item logs-only" role="menuitem" style="display:none" onclick="DoMenu('RetrieveLogs')">Retrieve Logs</button>
+    <button type="button" class="ctx-item analyze-only" role="menuitem" style="display:none" onclick="DoMenu('AnalyzeLogs')">Analyze Logs</button>
     <div class="ctx-sep"></div>
     <button type="button" class="ctx-item danger" role="menuitem" onclick="DoMenu('Cancel')">Cancel Project</button>
     <button type="button" class="ctx-item danger" role="menuitem" onclick="DoMenu('FullReset')">Full Project Reset</button>
@@ -2659,7 +2864,7 @@ function GetNews()
 <div id="healthLogsMenu" class="ctx-menu" role="menu">
     <div class="ctx-head"></div>
     <button type="button" class="ctx-item" role="menuitem" onclick="DoHealthLogs(false)">Retrieve Logs</button>
-    <button type="button" class="ctx-item" role="menuitem" onclick="DoHealthLogs(true)">Analyze Logs</button>
+    <button type="button" class="ctx-item analyze-only" role="menuitem" onclick="DoHealthLogs(true)">Analyze Logs</button>
 </div>
 <div id="ucntnr" class="ctx-menu" role="menu">
     <div class="ctx-head" id="ucntnr_contextHeader"></div>
@@ -2667,8 +2872,24 @@ function GetNews()
     <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('MC.config')">Get MC.config File</button>
     <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('Recall')">Recall Project</button>
     <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('DeclareComplete')">Declare Project Complete</button>
+    <div class="ctx-sep logs-only" style="display:none"></div>
+    <button type="button" class="ctx-item logs-only" role="menuitem" style="display:none" onclick="DoMenu('RetrieveLogs')">Retrieve Logs</button>
     <div class="ctx-sep"></div>
     <button type="button" class="ctx-item danger" role="menuitem" onclick="DoMenu('Cancel')">Cancel Project</button>
+</div>
+<div id="librarianMenu" class="ctx-menu" role="menu">
+    <div class="ctx-head"></div>
+    <button type="button" class="ctx-item" role="menuitem" onclick="HideProjectMenus(); SetLogArchive(true)">View Log Archive</button>
+</div>
+<div id="logArchiveModal" class="modal-backdrop" hidden onmousedown="if(event.target === this) SetLogArchive(false)">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="logArchiveTitle">
+        <div class="modal-head">
+            <h2 class="panel-title" id="logArchiveTitle">Available bundles</h2>
+            <input type="search" class="logarch-search" id="logArchiveSearch" placeholder="Request # (e.g. R42)" aria-label="Search by request number" autocomplete="off" oninput="RenderLogArchive()">
+            <button type="button" class="panel-close" id="logArchiveClose" onclick="SetLogArchive(false)" title="Close" aria-label="Close">&times;</button>
+        </div>
+        <div class="logarch-list" id="logArchiveList"></div>
+    </div>
 </div>
 </body>
 </html>

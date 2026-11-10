@@ -1,5 +1,5 @@
 <?php
-// Failed-log retrieval requests, fulfilled on the submit hosts by MCLogLibrarian.py. Access: see logsAuth.php.
+// Failed-log retrieval requests, fulfilled on the submit hosts by MCLogLibrarian.py. Access (analyze=1 is foreman-only): see logsAuth.php.
 //   POST scope=project&projID=N                       every failed OSG attempt of the project
 //   POST scope=window&from=..&to=..[&modes[]=..]      failures completed in a window ("YYYY-MM-DD HH:MM" JLab time,
 //                                                     empty to = now); modes are exact Health-tab cause names
@@ -77,9 +77,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     }
     $ids = array_slice(array_values(array_unique($ids)), 0, 100);
     if (!$ids) reply(200, array("requests" => array()));
+    // any request, not just the caller's: "AI analyze" can be run on archive bundles others requested
     $stmt = $conn->prepare("SELECT ID, SubmitHost, Status, NAttempts, NFilesCopied, NFilesMissing, ResultPath, AnalysisRequested, LEFT(Message, 1000) Message
-                            FROM LogRequests WHERE RequestedBy = ? AND ID IN (" . implode(",", $ids) . ")");
-    $stmt->bind_param("s", $user);
+                            FROM LogRequests WHERE ID IN (" . implode(",", $ids) . ")");
     $stmt->execute();
     $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
     reply(200, array("requests" => $rows));
@@ -89,6 +89,25 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') reply(405, array("error" => "POST or 
 // basic-auth credentials ride along on cross-site posts; a custom header cannot be sent cross-site without CORS
 if (!isset($_SERVER['HTTP_X_REQUESTED_WITH']) || $_SERVER['HTTP_X_REQUESTED_WITH'] !== 'XMLHttpRequest') {
     reply(403, array("error" => "bad request origin"));
+}
+if (isset($_POST["analyze"]) && $_POST["analyze"] === "1" && !logs_is_foreman($conn, $user)) {
+    reply(403, array("error" => "AI log analysis is limited to foremen"));
+}
+
+// POST analyzeID=N: AI-analyze the already-shipped result of a finished request (never analyzed, or the analysis failed);
+// the librarian picks it up and emails the report to the caller
+if (isset($_POST["analyzeID"])) {
+    if (!logs_is_foreman($conn, $user)) reply(403, array("error" => "AI log analysis is limited to foremen"));
+    $aid = ctype_digit((string)$_POST["analyzeID"]) ? intval($_POST["analyzeID"]) : 0;
+    if ($aid <= 0) reply(400, array("error" => "bad request ID"));
+    $stmt = $conn->prepare("UPDATE LogRequests SET AnalysisRequested = 1, AnalysisBy = ?
+                            WHERE ID = ? AND Status = 'done' AND ResultPath IS NOT NULL AND Purged IS NULL AND AnalysisRequested IN (0, -1)");
+    $stmt->bind_param("si", $user, $aid);
+    if (!$stmt->execute()) reply(500, array("error" => "update failed"));
+    if ($stmt->affected_rows !== 1) reply(409, array("error" => "request " . $aid . " is not finished, was cleaned up, or is already analyzed"));
+    $stmt->close();
+    $conn->close();
+    reply(200, array("ok" => true, "id" => $aid));
 }
 
 $stmt = $conn->prepare("SELECT COUNT(*) FROM LogRequests WHERE RequestedBy = ? AND Status IN ('queued', 'running')");
@@ -122,6 +141,11 @@ if ($scope === "project") {
         if ($windowStart === null || strcmp($r["t0"], $windowStart) < 0) $windowStart = $r["t0"];
     }
     $stmt->close();
+    if (!$hosts && scalar($conn, "SELECT Tested FROM Project WHERE ID = " . $pid) === "-1") {
+        // nothing failed on OSG, but the librarian still ships the project's test-failure email
+        $h = scalar($conn, "SELECT Host FROM MCLibrarian ORDER BY LastBeat DESC LIMIT 1");
+        if ($h) $hosts[$h] = 0;
+    }
     $projectsJson = json_encode(array($pid));
     $none = "project " . $pid . " has no failed OSG attempts";
 } elseif ($scope === "window") {

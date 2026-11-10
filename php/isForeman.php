@@ -68,7 +68,7 @@ if (isset($_GET['profile']) && $_GET['profile'] === '1')
 {
     header('Content-Type: application/json');
     echo json_encode(array("foreman" => $isForeman ? 1 : 0, "font" => $font, "webFont" => $webFont,
-        "logs" => $isForeman ? 1 : 0));
+        "logs" => $username !== "" ? 1 : 0, "analyze" => $isForeman ? 1 : 0));
     return;
 }
 if ($isForeman)
