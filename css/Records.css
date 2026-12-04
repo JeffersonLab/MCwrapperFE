@@ -1,0 +1,101 @@
+/* Records page additions on top of Dashboard.css */
+.rec-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    margin-bottom: 10px;
+}
+.rec-search { display: flex; align-items: center; gap: 6px; flex: 1 1 420px; min-width: 260px; }
+.rec-search input,
+.rec-filters select,
+.rec-filters input[type="date"] {
+    box-sizing: border-box;
+    padding: 4px 8px;
+    border: 1px solid rgba(138, 212, 255, 0.35);
+    border-radius: 4px;
+    background: #000;
+    color: #ddd;
+    font: 13px var(--dashboard-font);
+    color-scheme: dark;
+}
+.rec-search input { flex: 1 1 auto; min-width: 0; padding: 6px 10px; font-size: 14px; }
+.rec-filters select { max-width: 210px; cursor: pointer; }
+.rec-search input:focus, .rec-filters select:focus, .rec-filters input[type="date"]:focus { border-color: #8ad4ff; outline: none; }
+.rec-filters select.on, .rec-filters input[type="date"].on { border-color: #8ad4ff; background: rgba(138, 212, 255, 0.12); color: #fff; }
+.rec-date { display: inline-flex; align-items: center; gap: 4px; color: #888; font-size: 13px; }
+.rec-btn {
+    padding: 3px 10px;
+    border: 1px solid rgba(138, 212, 255, 0.35);
+    border-radius: 4px;
+    background: transparent;
+    color: #8ad4ff;
+    font: 13px var(--dashboard-font);
+    cursor: pointer;
+}
+.rec-btn:hover, .rec-btn:focus-visible { background: rgba(138, 212, 255, 0.15); border-color: #8ad4ff; outline: none; }
+.rec-help-btn {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid rgba(138, 212, 255, 0.5);
+    border-radius: 50%;
+    background: transparent;
+    color: #8ad4ff;
+    font: 600 12px var(--dashboard-font);
+    cursor: pointer;
+}
+.rec-help-btn:hover, .rec-help-btn[aria-expanded="true"] { background: rgba(138, 212, 255, 0.15); border-color: #8ad4ff; }
+.rec-help {
+    margin: 0 0 10px;
+    padding: 8px 12px;
+    border: 1px solid rgba(138, 212, 255, 0.25);
+    border-radius: 6px;
+    background: rgba(138, 212, 255, 0.04);
+    color: #bbb;
+    font-size: 13px;
+}
+.rec-help[hidden] { display: none; }
+.rec-help p { margin: 0 0 6px; }
+.rec-help table { border-collapse: collapse; }
+.rec-help td { padding: 2px 14px 2px 0; vertical-align: top; }
+.rec-help code { padding: 0 4px; border-radius: 3px; background: rgba(138, 212, 255, 0.1); color: #fff; font-size: 12.5px; }
+#attActiveOnly { margin-left: 4px; }
+/* usage stats popup */
+.stats-open { display: inline-flex; align-items: center; gap: 6px; }
+.stats-icon { width: 12px; height: 12px; fill: currentColor; }
+.stats-modal { width: min(1100px, 100%); max-height: 92vh; overflow-y: auto; }
+.stats-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 8px; }
+.stats-sep { align-self: stretch; width: 1px; margin: 2px 4px; background: rgba(138, 212, 255, 0.25); }
+.stats-dot-multi { background: conic-gradient(#8ad4ff 0 25%, #ffc23c 0 50%, #e0457b 0 75%, #6fdc6f 0); }
+.stats-field { display: inline-flex; align-items: center; gap: 5px; color: #888; font-size: 13px; }
+.stats-field[hidden] { display: none; }
+.stats-field select, .stats-field input {
+    padding: 3px 8px;
+    border: 1px solid rgba(138, 212, 255, 0.35);
+    border-radius: 4px;
+    background: #000;
+    color: #ddd;
+    font: 13px var(--dashboard-font);
+    color-scheme: dark;
+}
+.stats-field select { cursor: pointer; }
+.stats-field select:focus, .stats-field input:focus { border-color: #8ad4ff; outline: none; }
+.stats-kpis { margin-bottom: 8px; }
+.stats-chart {
+    height: min(440px, 52vh);
+    min-height: 260px;
+    border: 1px solid rgba(138, 212, 255, 0.2);
+    border-radius: 4px;
+    overflow: hidden;
+}
+.stats-note { margin-top: 6px; color: #777; font-size: 12px; }
+#statsCsv:disabled { opacity: 0.4; cursor: default; background: none; color: #8ad4ff; }
+/* log requests that finished without anything to show */
+.logreq.done.empty { opacity: 0.75; }
+.logreq.done.empty .logreq-st { color: #ffc23c; }
+@media only screen and (max-width: 700px) {
+    .rec-filters select { max-width: none; flex: 1 1 45%; }
+    .rec-help td { display: block; padding: 1px 0; }
+}

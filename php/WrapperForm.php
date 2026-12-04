@@ -15,6 +15,19 @@ function GetClientIP()
     return $_SERVER['REMOTE_ADDR'];
 }
 
+// rh9 auth may set only REMOTE_USER (possibly user@REALM); everything below reads PHP_AUTH_USER
+if ( empty($_SERVER['PHP_AUTH_USER']) )
+{
+    foreach ( array('REMOTE_USER', 'REDIRECT_REMOTE_USER') as $k )
+    {
+        if ( !empty($_SERVER[$k]) )
+        {
+            $_SERVER['PHP_AUTH_USER'] = preg_replace('/@.*$/', '', (string)$_SERVER[$k]);
+            break;
+        }
+    }
+}
+
 function UpdateProject($conn)
 {
     $dateNOW = date("m-d-Y");
@@ -157,12 +170,14 @@ function UpdateProject($conn)
 
     $bkg = $_GET["bkg"];
 
-    if ( $_GET["bkg"] == "Random loc:")
+    // the form's option is "Random loc:/"; gluex_MC.py only recognises "loc:<path>"
+    $isLoc = strpos((string)$_GET["bkg"], "Random loc:") === 0;
+    if ( $isLoc )
     {
         $bkg = "loc:/" . $_GET["randomtag"];
     }
 
-    if ( $_GET["randomtag"] != "" && $_GET["bkg"] != "loc" )
+    if ( $_GET["randomtag"] != "" && $_GET["bkg"] != "loc" && !$isLoc )
     {
         $bkg = $bkg . ":" . $_GET["randomtag"];
     }
@@ -513,13 +528,14 @@ function InsertProject($conn)
 
         $bkg = $_GET["bkg"];
 
-        if ( $_GET["bkg"] == "Random loc:")
+        $isLoc = strpos((string)$_GET["bkg"], "Random loc:") === 0;
+        if ( $isLoc )
         {
             $bkg = "loc:/" . $_GET["randomtag"];
         }
 
-        
-        if ( isset($_GET["randomtag"]) && $_GET["bkg"] != "loc" )
+        // an empty rate would store "TagOnly:", which gluex_MC.py reads as BGRATE="" instead of rcdb
+        if ( isset($_GET["randomtag"]) && $_GET["randomtag"] != "" && $_GET["bkg"] != "loc" && !$isLoc )
         {
             $bkg = $bkg . ":" . $_GET["randomtag"];
         }

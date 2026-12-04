@@ -1,6 +1,7 @@
 <?php
-// Log bundles still on disk in $LOGS_DIR (MCLogLibrarian.py names them R<request id>_*.tar.gz), described from their
-// LogRequests rows so any log-authorized user can find and download them. Access: see logsAuth.php.
+// Log bundles still on disk in $LOGS_DIR (MCLogLibrarian.py names them R<request id>_*.tar.gz, R<id>_failmail.log, or
+// R<id>_held.txt), described from their LogRequests rows so any log-authorized user can find and download them.
+// Access: see logsAuth.php.
 mysqli_report(MYSQLI_REPORT_OFF);
 require_once "writerConnection.php";
 require_once "logsAuth.php";
@@ -19,6 +20,9 @@ function reply($code, $obj)
 
 function describe($r)
 {
+    if (isset($r["Kind"]) && $r["Kind"] === "held_reasons") {
+        return "running/held job reasons" . ($r["SubmitHost"] ? " on " . $r["SubmitHost"] : "");
+    }
     $projects = $r["Projects"] ? json_decode($r["Projects"], true) : null;
     if (is_array($projects) && $projects) {
         return "every failed attempt of project " . implode(", ", array_map("intval", $projects));
@@ -40,10 +44,10 @@ if ($names === false) reply(500, array("error" => "cannot list " . $dir));
 
 $files = array();
 foreach ($names as $name) {
-    if (!preg_match('/^R(\d+)(?:[_.-][A-Za-z0-9_.()+-]*)?\.tar\.gz$|^R(\d+)_failmail\.log$/', $name, $m)) continue;
+    if (!preg_match('/^R(\d+)(?:(?:[_.-][A-Za-z0-9_.()+-]*)?\.tar\.gz|_failmail\.log|_held\.txt)$/', $name, $m)) continue;
     $path = $dir . "/" . $name;
     if (!is_file($path)) continue;
-    $files[] = array("id" => intval(isset($m[2]) && $m[2] !== "" ? $m[2] : $m[1]), "name" => $name, "size" => filesize($path),
+    $files[] = array("id" => intval($m[1]), "name" => $name, "size" => filesize($path),
                      "mtime" => date("Y-m-d H:i", filemtime($path)), "path" => $path, "downloadable" => false);
 }
 usort($files, function ($a, $b) { return $b["id"] - $a["id"]; });
@@ -54,7 +58,7 @@ $ids = array_values(array_unique(array_map(function ($f) { return $f["id"]; }, $
 $rows = array();
 if ($ids) {
     $res = $conn->query("SELECT ID, RequestedBy, SubmitHost, Status, WindowStart, WindowEnd, Modes, Projects, NAttempts,
-                                ResultPath, AnalysisRequested, Purged, DATE_FORMAT(Completed_Time, '%Y-%m-%d %H:%i') Completed
+                                ResultPath, AnalysisRequested, Purged, Kind, DATE_FORMAT(Completed_Time, '%Y-%m-%d %H:%i') Completed
                          FROM LogRequests WHERE ID IN (" . implode(",", array_map("intval", $ids)) . ")");
     if (!$res) reply(500, array("error" => "query failed"));
     while ($r = $res->fetch_assoc()) $rows[intval($r["ID"])] = $r;

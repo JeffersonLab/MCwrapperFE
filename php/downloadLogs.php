@@ -1,7 +1,7 @@
 <?php
-// Streams the result file (tarball, or a test-failed project's R<N>_failmail.log) of a finished LogRequests row (?id=N)
-// from $LOGS_DIR to any log-authorized user. A complete download by the requester stamps Downloaded; MCLogLibrarian.py
-// deletes it some hours later.
+// Streams the result file (tarball, a test-failed project's R<N>_failmail.log, or a R<N>_held.txt held-reasons report)
+// of a finished LogRequests row (?id=N) from $LOGS_DIR to any log-authorized user. A complete download by the
+// requester stamps Downloaded; MCLogLibrarian.py deletes it some hours later.
 // ?id=N&check=1 runs every check without sending the file (200 "ok", else the error text).
 mysqli_report(MYSQLI_REPORT_OFF);
 require_once "writerConnection.php";
@@ -33,7 +33,9 @@ if ($purged) fail(410, "the results for request " . $id . " were cleaned up at "
 // ResultPath is user@host:/dir/name; only the file name is trusted, and only inside $LOGS_DIR
 $name = basename(preg_replace('/^[^:\/]*:/', '', $resultPath));
 $isMail = $name === "R" . $id . "_failmail.log";
-if (!$isMail && !preg_match('/^[A-Za-z0-9_.()+-]+\.tar\.gz$/', $name)) fail(404, "unexpected result file name");
+$isHeld = $name === "R" . $id . "_held.txt";
+$isText = $isMail || $isHeld;
+if (!$isText && !preg_match('/^[A-Za-z0-9_.()+-]+\.tar\.gz$/', $name)) fail(404, "unexpected result file name");
 $dir = realpath($LOGS_DIR);
 if ($dir === false) fail(500, "the web server cannot see " . $LOGS_DIR);
 $path = realpath($dir . "/" . $name);
@@ -46,7 +48,7 @@ if (isset($_GET["check"])) {
     exit;
 }
 
-header('Content-Type: ' . ($isMail ? 'text/plain; charset=utf-8' : 'application/gzip'));
+header('Content-Type: ' . ($isText ? 'text/plain; charset=utf-8' : 'application/gzip'));
 header('Content-Disposition: attachment; filename="' . $name . '"');
 header('Content-Length: ' . filesize($path));
 header('X-Content-Type-Options: nosniff');

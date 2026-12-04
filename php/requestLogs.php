@@ -3,6 +3,9 @@
 //   POST scope=project&projID=N                       every failed OSG attempt of the project
 //   POST scope=window&from=..&to=..[&modes[]=..]      failures completed in a window ("YYYY-MM-DD HH:MM" JLab time,
 //                                                     empty to = now); modes are exact Health-tab cause names
+//   POST scope=held&from=..&to=..                     condor_q's JobStatus/HoldReason for every held OSG attempt created in
+//                                                     the window, as the Health KPI counts them
+//                                                     (Kind=held_reasons; fulfilled by MCHeldReasons.py)
 //   either POST may add analyze=1: the librarian then emails an AI analysis of the tarball to the requester
 //   Each POST queues one LogRequests row per submit host that holds matching failures (condor_history is per schedd).
 //   GET  ids=1,2,3                                    status of the caller's requests
@@ -20,6 +23,8 @@ $MAX_MODE_LEN  = 255;
 $MAX_PENDING   = 10;
 $DT_RE = '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/';
 $FAILED_OSG = "BatchSystem = 'OSG' AND Status != '3' AND ((ExitCode IS NOT NULL AND ExitCode != 0) OR Status = '6')";
+// Attempts.SubmitHost holds both "scosg2201" and "scosg2201.jlab.org"; one request per machine, not per spelling
+$HOST_SQL = "SUBSTRING_INDEX(a.SubmitHost, '.', 1)";
 
 function reply($code, $obj)
 {
@@ -128,12 +133,12 @@ $projectsJson = null;
 if ($scope === "project") {
     $pid = isset($_POST["projID"]) && ctype_digit((string)$_POST["projID"]) ? intval($_POST["projID"]) : 0;
     if ($pid <= 0) reply(400, array("error" => "bad project ID"));
-    $stmt = $conn->prepare("SELECT a.SubmitHost h, COUNT(*) n, DATE_FORMAT(MIN(a.Creation_Time), '%Y-%m-%d %H:%i') t0
+    $stmt = $conn->prepare("SELECT " . $HOST_SQL . " h, COUNT(*) n, DATE_FORMAT(MIN(a.Creation_Time), '%Y-%m-%d %H:%i') t0
                             FROM Attempts a JOIN Jobs j ON j.ID = a.Job_ID
                             WHERE j.Project_ID = ? AND a.SubmitHost IS NOT NULL AND a.Completed_Time IS NOT NULL
                               AND a.BatchSystem = 'OSG' AND a.Status != '3'
                               AND ((a.ExitCode IS NOT NULL AND a.ExitCode != 0) OR a.Status = '6')
-                            GROUP BY a.SubmitHost");
+                            GROUP BY h");
     $stmt->bind_param("i", $pid);
     $stmt->execute();
     foreach ($stmt->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
@@ -173,8 +178,8 @@ if ($scope === "project") {
     $toID = $to === "" ? $maxID + 1 : firstIdSince($conn, $maxID, $to . ":00");
     $fromSql = $from . ":00";
     $toSql = $to === "" ? $nowLocal : $to . ":00";
-    $stmt = $conn->prepare("SELECT SubmitHost h, Status, ExitCode, IF(ExitCode = 404, NULL, ProgramFailed) pf, COUNT(*) n
-                            FROM Attempts
+    $stmt = $conn->prepare("SELECT " . $HOST_SQL . " h, Status, ExitCode, IF(ExitCode = 404, NULL, ProgramFailed) pf, COUNT(*) n
+                            FROM Attempts a
                             WHERE ID >= " . intval($scanFrom) . " AND ID < " . intval($toID) . " AND SubmitHost IS NOT NULL
                               AND Completed_Time >= ? AND Completed_Time <= ? AND " . $FAILED_OSG . "
                             GROUP BY h, Status, ExitCode, pf");
@@ -192,17 +197,41 @@ if ($scope === "project") {
         if (strlen($modesJson) > 65000) reply(400, array("error" => "failure mode list too long"));
     }
     $none = "no matching OSG failures in that window";
+} elseif ($scope === "held") {
+    // one row per submit host that has a held OSG attempt from the window; that host's librarian runs
+    // MCHeldReasons.py without --any-host, so it only reports its own schedd's queue
+    $from = isset($_POST["from"]) ? (string)$_POST["from"] : "";
+    $to = isset($_POST["to"]) ? (string)$_POST["to"] : "";
+    if (!preg_match($DT_RE, $from) || ($to !== "" && !preg_match($DT_RE, $to))) reply(400, array("error" => "bad time window"));
+    $nowLocal = scalar($conn, "SELECT DATE_FORMAT(NOW(), '%Y-%m-%d %H:%i:%s')");
+    $fromSql = $from . ":00";
+    $toSql = $to === "" ? $nowLocal : $to . ":00";
+    if (strcmp($fromSql, $toSql) >= 0) reply(400, array("error" => "window start must be before its end"));
+    $stmt = $conn->prepare("SELECT " . $HOST_SQL . " h, COUNT(*) n FROM Attempts a
+                            WHERE BatchSystem = 'OSG' AND SubmitHost IS NOT NULL
+                              AND Status = '5' AND Creation_Time >= ? AND Creation_Time < ?
+                            GROUP BY h");
+    $stmt->bind_param("ss", $fromSql, $toSql);
+    $stmt->execute();
+    foreach ($stmt->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
+        $hosts[$r["h"]] = intval($r["n"]);
+    }
+    $stmt->close();
+    $windowStart = $from;
+    $windowEnd = $to === "" ? null : $to;
+    $none = "no held OSG attempts from that window";
 } else {
-    reply(400, array("error" => "scope must be project or window"));
+    reply(400, array("error" => "scope must be project, window, or held"));
 }
 
 if (!$hosts) reply(200, array("ok" => true, "requests" => array(), "message" => $none));
 
-$stmt = $conn->prepare("INSERT INTO LogRequests (RequestedBy, SubmitHost, WindowStart, WindowEnd, Modes, Projects, AnalysisRequested) VALUES (?, ?, ?, ?, ?, ?, ?)");
+$kind = $scope === "held" ? "held_reasons" : "failed_logs";
+$stmt = $conn->prepare("INSERT INTO LogRequests (RequestedBy, SubmitHost, WindowStart, WindowEnd, Modes, Projects, AnalysisRequested, Kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
 $analysis = isset($_POST["analyze"]) && $_POST["analyze"] === "1" ? 1 : 0;
 $out = array();
 foreach ($hosts as $h => $n) {
-    $stmt->bind_param("ssssssi", $user, $h, $windowStart, $windowEnd, $modesJson, $projectsJson, $analysis);
+    $stmt->bind_param("ssssssis", $user, $h, $windowStart, $windowEnd, $modesJson, $projectsJson, $analysis, $kind);
     if (!$stmt->execute()) reply(500, array("error" => "insert failed", "requests" => $out));
     $out[] = array("id" => $stmt->insert_id, "host" => $h, "failures" => $n);
 }

@@ -32,10 +32,12 @@ if (isset($_REQUEST["order"]) && is_array($_REQUEST["order"])) {
 }
 $orderBy[] = "Jobs.ID ASC"; // stable paging
 
+// scope=all (Records page) also lists deactivated jobs; the Dashboard default is active jobs only
+$activeOnly = !(isset($_REQUEST["scope"]) && $_REQUEST["scope"] === "all");
 $from = "FROM Jobs
          INNER JOIN Attempts ON Attempts.Job_ID = Jobs.ID
            AND Attempts.ID = (SELECT MAX(la.ID) FROM Attempts la WHERE la.Job_ID = Jobs.ID)
-         WHERE Jobs.Project_ID = $projID AND Jobs.IsActive = 1";
+         WHERE Jobs.Project_ID = $projID" . ($activeOnly ? " AND Jobs.IsActive = 1" : "");
 
 $search = isset($_REQUEST["search"]["value"]) ? trim($_REQUEST["search"]["value"]) : "";
 $where = "";

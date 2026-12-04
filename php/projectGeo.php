@@ -6,6 +6,20 @@ require_once "writerConnection.php";
 
 header('Content-Type: application/json');
 
+// A fatal error (memory, time limit) would otherwise surface as an HTTP 500, which the Cloudflare
+// 5xx rate-limit rule turns into a 30 s ban for the whole dashboard. Report it as JSON instead.
+register_shutdown_function(function () {
+    $e = error_get_last();
+    if ($e === null || !in_array($e["type"], array(E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR), true)) return;
+    error_log("projectGeo.php fatal: " . $e["message"] . " in " . $e["file"] . ":" . $e["line"]);
+    if (!headers_sent()) {
+        // PHP's fatal handler sets a raw "HTTP/1.0 500" status line; http_response_code() alone does not replace it
+        header((isset($_SERVER["SERVER_PROTOCOL"]) ? $_SERVER["SERVER_PROTOCOL"] : "HTTP/1.1") . " 200 OK", true, 200);
+        header('Content-Type: application/json');
+    }
+    echo json_encode(array("error" => "server", "retry_after" => 60));
+});
+
 $DEFAULT_ORIGIN = array("lat" => 37.0583, "lon" => -76.4607, "label" => "Jefferson Lab");
 $MAX_NEW_HOSTS  = 15;   // DNS resolutions per request
 $IP_BATCH_SIZE  = 100;  // ip-api batch maximum
@@ -274,22 +288,9 @@ if ($all) {
     $projects[$projID] = $uip;
 }
 
-// ---- latest attempt per job ----
-$rows = array();
-if (count($projects)) {
-    $sql = "SELECT j.Project_ID, a.RunIP, a.RunningLocation, a.Status, a.ExitCode, a.Start_Time
-            FROM Jobs j
-            LEFT JOIN Attempts a ON a.ID = (SELECT MAX(la.ID) FROM Attempts la WHERE la.Job_ID = j.ID)
-            WHERE j.Project_ID IN (" . implode(",", array_keys($projects)) . ") AND j.IsActive = 1";
-    $res = $conn->query($sql);
-    if ($res) {
-        while ($r = $res->fetch_assoc()) $rows[] = $r;
-    }
-}
-
-$unlocated = array("waiting" => 0, "no_ip" => 0, "internal" => 0, "unresolved" => 0, "pending" => 0);
-$jobs = array(); // each: key (IP or hostname), host, outcome
-foreach ($rows as $r) {
+// Fold one Attempts row into $jobs, keyed by everything the aggregation below distinguishes, with a count.
+function addJob($r, &$jobs, &$unlocated)
+{
     // same success/failure definitions as the Progress columns in MakeTables.php
     $status = strtolower((string)$r["Status"]);
     $outcome = "other";
@@ -305,17 +306,51 @@ foreach ($rows as $r) {
     $host = hostFromRunningLocation($r["RunningLocation"]);
     $pid = intval($r["Project_ID"]);
     if (isPublicIP($ip)) {
-        $jobs[] = array("key" => $ip, "host" => $host, "outcome" => $outcome, "proj" => $pid);
+        $key = $ip;
+        $isInternal = false;
     } elseif ($host !== null) {
-        $jobs[] = array("key" => $host, "host" => $host, "outcome" => $outcome, "internal" => $isInternal, "proj" => $pid);
-    } elseif ($r["RunIP"] === null && $r["RunningLocation"] === null && $r["Start_Time"] === null) {
-        $unlocated["waiting"]++;
-    } elseif ($isInternal) {
-        $unlocated["internal"]++;
+        $key = $host;
     } else {
-        // NULL, empty, "NULL"/"None" strings, 0.0.0.0, or garbage
-        $unlocated["no_ip"]++;
+        if ($r["RunIP"] === null && $r["RunningLocation"] === null && $r["Start_Time"] === null) {
+            $unlocated["waiting"]++;
+        } elseif ($isInternal) {
+            $unlocated["internal"]++;
+        } else {
+            // NULL, empty, "NULL"/"None" strings, 0.0.0.0, or garbage
+            $unlocated["no_ip"]++;
+        }
+        return;
     }
+    $gid = $key . "|" . $host . "|" . $outcome . "|" . ($isInternal ? 1 : 0) . "|" . $pid;
+    if (isset($jobs[$gid])) {
+        $jobs[$gid]["n"]++;
+    } else {
+        $jobs[$gid] = array("key" => $key, "host" => $host, "outcome" => $outcome, "internal" => $isInternal, "proj" => $pid, "n" => 1);
+    }
+}
+
+// ---- latest attempt per job ----
+// projID=all spans ~10^5 jobs: holding them all as PHP arrays exceeded memory_limit (HTTP 500), so rows are
+// streamed unbuffered and folded into per-location groups as they arrive.
+$unlocated = array("waiting" => 0, "no_ip" => 0, "internal" => 0, "unresolved" => 0, "pending" => 0);
+$jobs = array(); // group id => key (IP or hostname), host, outcome, internal, proj, n (job count)
+$totalJobs = 0;
+if (count($projects)) {
+    $sql = "SELECT j.Project_ID, a.RunIP, a.RunningLocation, a.Status, a.ExitCode, a.Start_Time
+            FROM Jobs j
+            LEFT JOIN Attempts a ON a.ID = (SELECT MAX(la.ID) FROM Attempts la WHERE la.Job_ID = j.ID)
+            WHERE j.Project_ID IN (" . implode(",", array_keys($projects)) . ") AND j.IsActive = 1";
+    $res = $conn->query($sql, MYSQLI_USE_RESULT);
+    if (!$res) {
+        error_log("projectGeo.php query failed: " . $conn->error);
+        echo json_encode(array("error" => "query", "retry_after" => 60));
+        exit;
+    }
+    while ($r = $res->fetch_assoc()) {
+        $totalJobs++;
+        addJob($r, $jobs, $unlocated);
+    }
+    $res->free();
 }
 
 // ---- resolve coordinates ----
@@ -326,7 +361,7 @@ foreach ($projects as $p => $u) {
 $keyJobs = array(); // key => job count, so the busiest sites are located first
 foreach ($jobs as $j) {
     $keys[$j["key"]] = true;
-    $keyJobs[$j["key"]] = isset($keyJobs[$j["key"]]) ? $keyJobs[$j["key"]] + 1 : 1;
+    $keyJobs[$j["key"]] = (isset($keyJobs[$j["key"]]) ? $keyJobs[$j["key"]] : 0) + $j["n"];
 }
 arsort($keyJobs);
 $cache = loadCache($conn, array_keys($keys));
@@ -383,9 +418,10 @@ $sites = array();
 $routes = array();
 foreach ($jobs as $j) {
     $k = $j["key"];
-    if (!array_key_exists($k, $cache)) { $unlocated["pending"]++; continue; }
+    $n = $j["n"];
+    if (!array_key_exists($k, $cache)) { $unlocated["pending"] += $n; continue; }
     if ($cache[$k] === null) {
-        if (!empty($j["internal"])) $unlocated["internal"]++; else $unlocated["unresolved"]++;
+        if ($j["internal"]) $unlocated["internal"] += $n; else $unlocated["unresolved"] += $n;
         continue;
     }
     $lat = $cache[$k][0];
@@ -394,8 +430,8 @@ foreach ($jobs as $j) {
     if (!isset($sites[$cell])) {
         $sites[$cell] = array("lat" => $lat, "lon" => $lon, "jobs" => 0, "running" => 0, "succeeded" => 0, "failed" => 0, "domains" => array());
     }
-    $sites[$cell]["jobs"]++;
-    if ($j["outcome"] !== "other") $sites[$cell][$j["outcome"]]++;
+    $sites[$cell]["jobs"] += $n;
+    if ($j["outcome"] !== "other") $sites[$cell][$j["outcome"]] += $n;
     if ($all) {
         $o = $projOrigin[$j["proj"]];
         $oc = cellOf($o["lat"], $o["lon"]);
@@ -406,13 +442,13 @@ foreach ($jobs as $j) {
                 "to" => array("lat" => $sites[$cell]["lat"], "lon" => $sites[$cell]["lon"]),
                 "jobs" => 0, "running" => 0, "succeeded" => 0, "failed" => 0);
         }
-        $routes[$rk]["jobs"]++;
-        if ($j["outcome"] !== "other") $routes[$rk][$j["outcome"]]++;
+        $routes[$rk]["jobs"] += $n;
+        if ($j["outcome"] !== "other") $routes[$rk][$j["outcome"]] += $n;
     }
     $d = domainLabel($j["host"]);
     if ($d !== null) {
         if (!isset($sites[$cell]["domains"][$d])) $sites[$cell]["domains"][$d] = 0;
-        $sites[$cell]["domains"][$d]++;
+        $sites[$cell]["domains"][$d] += $n;
     }
 }
 $siteList = array();
@@ -448,7 +484,7 @@ if ($all) {
         "origins" => array_values($origins),
         "sites" => $siteList,
         "routes" => $routeList,
-        "total_jobs" => count($rows),
+        "total_jobs" => $totalJobs,
         "unlocated" => $unlocated,
         "lookup" => $lookupStats
     ));
@@ -460,7 +496,7 @@ echo json_encode(array(
     "projID" => $projID,
     "origin" => $projOrigin[$projID],
     "sites" => $siteList,
-    "total_jobs" => count($rows),
+    "total_jobs" => $totalJobs,
     "unlocated" => $unlocated,
     "lookup" => $lookupStats
 ));

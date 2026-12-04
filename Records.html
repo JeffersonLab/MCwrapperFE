@@ -1,10 +1,15 @@
 <!DOCTYPE html>
 <head>
-    <title>MCwrapper Records by Thomas Britton</title>
+    <title>MC Records by Thomas Britton</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
 
 <link rel="stylesheet" type="text/css" href="./css/animations.css"/>
-<link rel="stylesheet" type="text/css" href="./css/Dashboard.css"/>
+<link rel="stylesheet" type="text/css" href="./css/Dashboard.css?v=22"/>
+<link rel="stylesheet" type="text/css" href="./css/Records.css?v=3"/>
 <link href="https://code.jquery.com/ui/1.10.4/themes/ui-lightness/jquery-ui.css" rel="stylesheet">
 <script src="./js/jquery-3.3.1.min.js" type="text/javascript"></script>
 <script src="./js/jquery-ui.js"></script>
@@ -12,17 +17,21 @@
 <script src="./js/plotly-latest.min.js"></script>
 <!--<script type="text/javascript" src="https://ajax.googleapis.com/ajax/libs/jquery/1/jquery.min.js"></script>-->
 <link rel="stylesheet" type="text/css" href="./css/datatables.css"/>
-<script type="text/javascript" src="../data_monitoring/js_utilities/datatables.min.js"></script>
+<script type="text/javascript" src="./js/datatables.min.js"></script>
+<script type="text/javascript" src="./js/fnFindCellRowIndexes.js"></script>
+<script src="./js/dataTables.fixedHeader.min.js"></script>
 <script src="./js/three.min.js"></script>
-<script src="./js/globe/globe.js"></script>
+<script src="./js/globe/globe.js?v=7"></script>
 
 
 <script>
-var result=[];
+    var ProjInterval;
+    var JobsInterval;
+    var AttemptsInterval;
+    var ATTEMPTS_SERVER_SIDE_THRESHOLD = 20000; // jobs; above this the attempts table pages on the server
+    var result=[];
         var ipTable= [];
         var subIPs=[];
-        var runIPs=[];
-        var mouseOverObject;
         var ProjTable;
         var ProjDataSet=[];
         var ProjColumnDefs=[];
@@ -31,7 +40,9 @@ var result=[];
         var JobsDataSet=[];
         var JobsColumnDefs=[];
         var globe;
-    
+        var globeUnavailable=false;
+        var selected_Project=-1;
+
         var Attemptsresult= [];
         var AttemptsTable;
         var AttemptsDataSet=[];
@@ -39,14 +50,47 @@ var result=[];
     
         var return_code="";
         var foreman=false;
-        var locX,locY;
+        var canLogs=false; // may queue LogRequests (isForeman.php decides)
+        var canAnalyze=false; // may also ask for AI analysis (foremen)
+
+        var MakeProjectTable_lock=true;
         var news_lock=false;
         var renderGraphs_lock=false;
+
+        // polling pauses while the tab is hidden and backs off when the proxy (Cloudflare) pushes back
+        var pollBackoffMs=0, pollBackoffUntil=0;
+        function PollAllowed()
+        {
+            return !document.hidden && Date.now() >= pollBackoffUntil;
+        }
+        function IsPushback(status)
+        {
+            return status === 403 || status === 429 || status === 503;
+        }
+        function NotePollStatus(xhr)
+        {
+            if(!xhr || !xhr.status)
+                return;
+            if(!IsPushback(xhr.status))
+            {
+                if(xhr.status >= 200 && xhr.status < 300)
+                    pollBackoffMs=0;
+                return;
+            }
+            // requests already in flight when the block started must not escalate it further
+            if(Date.now() < pollBackoffUntil)
+                return;
+            var retryAfter=parseInt(xhr.getResponseHeader('Retry-After'), 10);
+            pollBackoffMs=Math.min(Math.max(pollBackoffMs*2, 30000), 600000);
+            pollBackoffUntil=Date.now()+Math.max(pollBackoffMs, retryAfter > 0 ? retryAfter*1000 : 0);
+            console.warn('HTTP '+xhr.status+' from the server; pausing polling for '+Math.round((pollBackoffUntil-Date.now())/1000)+' s');
+        }
+        $(document).ajaxComplete(function(e, xhr){ NotePollStatus(xhr); });
     
         function renderGraphs_php()
         {
 
-            if(renderGraphs_lock)
+            if(renderGraphs_lock || !PollAllowed())
             {
                 return;
             }
@@ -59,11 +103,15 @@ var result=[];
                 xmlhttp = new ActiveXObject("Microsoft.XMLHTTP");
             }
             xmlhttp.onreadystatechange = function() {
+            if (this.readyState == 4) {
+                NotePollStatus(this);
+                renderGraphs_lock=false;
+            }
             if (this.readyState == 4 && this.status == 200) {
                 //console.log(this.responseText)
                 if(this.responseText != "")
                 {
-                    console.log(this.responseText)
+                    //console.log(this.responseText)
                     //responseText=this.responseText.substring(29,this.responseText.length)
                     graphs=JSON.parse(this.responseText);
                     
@@ -83,222 +131,985 @@ var result=[];
         xmlhttp.send();
   
         }
-    
-        setInterval(renderGraphs_php(),10000)
+        function renderGraphs(){
+            var lookback=4 //hours
+            //get now in number of miliseconds
+            var now = Math.floor(Date.now());
+            //4 hours in miliseconds
+            
+            var then =now-lookback*60*60*1000;
+            newsource="https://scigraf.jlab.org/render/d-solo/_XK5tYPWk/condor-general-view?orgId=1&from="+then+"&to="+now+"&theme=light&panelId=9&width=1000&height=500&tz=America%2FNew_York"//+Date.now()
+            //old=https://scicomp.jlab.org/ganglia/graph.php?r=hour&z=xlarge&c=Scicomp+Misc&h=scosg20.jlab.org&jr=&js=&v=102&m=TotalRunningJobs&vl=jobs?"
+            //newsource="http://sci-prometheus.jlab.org:3000/d/_XK5tYPWk/condor-general-view?orgId=1&from=now-1h&to=now"
+            document.getElementById('condor_running').src=newsource
+            newsource_idle="https://scigraf.jlab.org/render/d-solo/_XK5tYPWk/condor-general-view?orgId=1&from="+then+"&to="+now+"&theme=light&panelId=10&width=1000&height=500&tz=America%2FNew_York"//+Date.now()
+            document.getElementById('condor_idle').src=newsource_idle
 
+        }
+        setInterval(renderGraphs_php,10000)
+        
         setInterval(function(){
-            if(!news_lock)
+            if(!news_lock || !PollAllowed())
                 return
             
             news_lock=!news_lock
             GetNews();
             
-        },5000)
+        },30000)
 
-        $(document).ready(function(){GetNews();QueryDatabase();renderGraphs_php()}); 
+        setInterval(function (){
+            if(PollAllowed())
+                GetHeartbeats();
+        },30000)
 
-
-
-        function GetNews()
-  {
-    
-        if (window.XMLHttpRequest) {
-            // code for IE7+, Firefox, Chrome, Opera, Safari
-            xmlhttp = new XMLHttpRequest();
-        } else {
-            // code for IE6, IE5
-            xmlhttp = new ActiveXObject("Microsoft.XMLHTTP");
-        }
-        xmlhttp.onreadystatechange = function() {
-            if (this.readyState == 4 && this.status == 200) {
-                //console.log(this.responseText)
-                if(this.responseText != "")
-                {
-                    newsList=JSON.parse(this.responseText);
-                    MakeNews(newsList);
-
-                }
-                
-            }
-        };
-        
-         
-        //console.log("mchb.php");
-        xmlhttp.open("GET","./php/getNews.php",true);
-        xmlhttp.send();
-  }
-  function MakeNews(newsList)
-  {
-    if(document.getElementById("newsstand").children.length==0 && newsList.length !=0 )
-    {
-        console.log(newsList)
-        var newsanchor=document.getElementById("newsstand")
-        var tickerDiv= document.createElement("DIV")
-        tickerDiv.id="tickerDIV"
-        tickerDiv.className="news-ticker"
-
-        var tickerTexts= document.createElement("DIV")
-        tickerTexts.id="tickerTexts"
-        tickerTexts.className="ticker"
-
-        var tickerHolder= document.createElement("SPAN")
-        tickerHolder.id="tickerHolder"
-        tickerHolder.className="ticker-holder"
-
-        tickerTexts.appendChild(tickerHolder);
-        tickerDiv.appendChild(tickerTexts)
-        newsanchor.appendChild(tickerDiv)
-
-        for(var i=0; i< newsList.length;i++)
+        var health_lock=false;
+        var lastHealth=null;
+        var healthTracked=null; // failure cause highlighted in the hourly chart (click a donut slice)
+        var lastPieLabels=[]; // full cause names behind the (possibly truncated) donut labels
+        var lastPieValues=[], lastPieHidden=[], lastPieTotal=0; // slice counts; causes folded into "other"
+        var lastPieGeom=null, pieHoverIdx=null; // donut hole centre/radius in px; slice under the pointer
+        var healthHourSel=null; // bucket key (from health.php) whose failures the donut shows (click a bar)
+        var healthRange="24h", healthFrom="", healthTo="";
+        var healthSeq=0, healthRefetch=false; // drop responses for a window the user has since changed
+        var HEALTH_FAIL_PALETTE = ["#ff5a3c", "#ff8c1a", "#ffc23c", "#e0457b", "#b0413e", "#ff9e80"];
+        var HEALTH_EXTRA_PALETTE = ["#d98c5f", "#c9667a", "#e6b35c", "#a65e5e"];
+        var HEALTH_OTHER_COLOR = "#8a6d6d";
+        function GetHealth()
         {
-            var CSPAN=document.createElement("SPAN");
-            CSPAN.id="newsSpan_"+toString(i);
-            CSPAN.innerHTML="<strong>"+newsList[i].header+"</strong>:   "+newsList[i].text+"               </span>";
-            tickerHolder.appendChild(CSPAN)
+            if(health_lock)
+                return;
+            health_lock=true;
+            var seq=healthSeq;
+            var params={range: healthRange};
+            if(healthRange==="custom")
+            {
+                params.from=healthFrom;
+                params.to=healthTo;
+            }
+            $.getJSON("./php/health.php", params).done(function(h){ if(seq===healthSeq) RenderHealth(h); })
+                .always(function(){
+                    health_lock=false;
+                    if(healthRefetch)
+                    {
+                        healthRefetch=false;
+                        GetHealth();
+                    }
+                });
+        }
+        setInterval(function(){ if(PollAllowed()) GetHealth(); },15000)
+        
+        $(document).ready(function(){checkForeman();GetNews();QueryDatabase();GetHeartbeats();renderGraphs_php();GetHealth();ShowAllGeo()}); 
+        if(document.fonts)
+            document.fonts.ready.then(function(){ if(lastHealth) RenderHealth(lastHealth); });
 
+    function SetHealthRange(v)
+    {
+        document.getElementById("healthCustom").style.display = v === "custom" ? "" : "none";
+        if(v === "custom")
+        {
+            var f = document.getElementById("healthFrom"), t = document.getElementById("healthTo");
+            if(!f.value)
+            {
+                f.value = LocalInputValue(Date.now() - 86400000);
+                t.value = LocalInputValue(Date.now());
+            }
+            return;
+        }
+        healthRange = v;
+        ReloadHealth();
+    }
+    function LocalInputValue(ms)
+    {
+        var d = new Date(ms), p = function(n){ return (n < 10 ? "0" : "") + n; };
+        return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "T" + p(d.getHours()) + ":" + p(d.getMinutes());
+    }
+    function ApplyHealthCustom()
+    {
+        var f = document.getElementById("healthFrom").value, t = document.getElementById("healthTo").value;
+        if(!f || !t || f >= t)
+        {
+            document.getElementById("healthFoot").textContent = "pick a start before the end";
+            return;
+        }
+        healthRange = "custom";
+        healthFrom = f;
+        healthTo = t;
+        ReloadHealth();
+    }
+    function ReloadHealth()
+    {
+        healthSeq++;
+        healthHourSel = null;
+        healthTracked = null;
+        document.getElementById("healthFoot").textContent = "loading\u2026";
+        if(health_lock)
+            healthRefetch = true;
+        else
+            GetHealth();
+    }
+    function BucketLabel(sec)
+    {
+        if(sec % 86400 === 0) return sec === 86400 ? "day" : (sec / 86400) + " days";
+        if(sec % 3600 === 0) return sec === 3600 ? "hour" : (sec / 3600) + " h";
+        return (sec / 60) + " min";
+    }
+    // redraws the panel onto a canvas (tiles from their DOM boxes, charts via Plotly.toImage) and downloads it
+    function SaveHealthPng()
+    {
+        var panel = document.getElementById("health");
+        if(!lastHealth || !panel.clientWidth)
+            return;
+        var base = panel.getBoundingClientRect(), S = 2;
+        var fontFamily = getComputedStyle(panel).fontFamily;
+        var canvas = document.createElement("canvas");
+        canvas.width = Math.round(base.width * S);
+        canvas.height = Math.round(base.height * S);
+        var ctx = canvas.getContext("2d");
+        ctx.scale(S, S);
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, base.width, base.height);
+        function box(node)
+        {
+            var r = node.getBoundingClientRect();
+            return {x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height};
+        }
+        function text(node, str, align)
+        {
+            var cs = getComputedStyle(node), b = box(node);
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(b.x, b.y, b.w, b.h);
+            ctx.clip();
+            ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+            ctx.fillStyle = cs.color;
+            ctx.textBaseline = "middle";
+            ctx.textAlign = align || "left";
+            ctx.fillText(str === undefined ? node.textContent : str, align === "right" ? b.x + b.w : b.x, b.y + b.h / 2);
+            ctx.restore();
         }
 
-        try {
-        var ticker_holder = $('.ticker-holder').get(0);
-        var ticker_text = $('.ticker').get(0);
-        var ticker_pos = ticker_text.parentNode.offsetWidth;
+        var foot = document.getElementById("healthFoot"), fb = box(foot), cy = fb.y + fb.h / 2;
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+        ctx.font = "bold 14px " + fontFamily;
+        ctx.fillStyle = "#8ad4ff";
+        ctx.fillText("System health", 10, cy);
+        var tx = 18 + ctx.measureText("System health").width;
+        ctx.font = "11px " + fontFamily;
+        ctx.fillStyle = "#aaa";
+        ctx.fillText(lastHealth.window.label + "  (" + lastHealth.window.from + " \u2013 " + lastHealth.window.to + " JLab time)", tx, cy);
+        text(foot, undefined, "right");
 
-        var ticker_data = $(ticker_holder).html();
-        $(ticker_text).parent().html('<marquee id="marquee" scrollamount="10" scrolldelay="">' + ticker_data + '</marquee>');
-
-        $('.news-ticker').hover(
-
-        function() {
-            $('marquee', this).get(0).stop();
-        }, function() {
-            $('marquee', this).get(0).start();
+        Array.prototype.forEach.call(panel.querySelectorAll(".health-kpi"), function(k){
+            var b = box(k);
+            ctx.fillStyle = "rgba(138, 212, 255, 0.06)";
+            ctx.fillRect(b.x, b.y, b.w, b.h);
+            ctx.strokeStyle = "rgba(138, 212, 255, 0.35)";
+            ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+            ctx.fillStyle = getComputedStyle(k).borderLeftColor;
+            ctx.fillRect(b.x, b.y, 3, b.h);
+            var lbl = k.querySelector(".lbl");
+            text(lbl, lbl.textContent.toUpperCase());
+            text(k.querySelector(".val"));
+            text(k.querySelector(".sub"));
         });
 
-
+        var charts = [document.getElementById("healthPie"), document.getElementById("healthHourly")];
+        Promise.all(charts.map(function(c){
+            return Plotly.toImage(c, {format: "png", width: c.clientWidth, height: c.clientHeight, scale: S});
+        })).then(function(urls){
+            return Promise.all(urls.map(function(u){
+                return new Promise(function(resolve, reject){
+                    var img = new Image();
+                    img.onload = function(){ resolve(img); };
+                    img.onerror = reject;
+                    img.src = u;
+                });
+            }));
+        }).then(function(imgs){
+            imgs.forEach(function(img, i){
+                var b = box(charts[i]);
+                ctx.drawImage(img, b.x, b.y, b.w, b.h);
+                ctx.strokeStyle = "rgba(138, 212, 255, 0.2)";
+                ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+            });
+            var a = document.createElement("a");
+            a.href = canvas.toDataURL("image/png");
+            a.download = "mcwrapper-health-" + lastHealth.window.to.replace(/[: ]/g, "-") + ".png";
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+        }).catch(function(err){
+            console.warn("Health PNG export failed", err);
+            foot.textContent = "PNG export failed";
+        });
     }
-    catch (o) {}
-
-    }
-    else if( document.getElementById("newsstand").children.length!=0 && newsList.length !=0)
+    function FmtNum(n)
     {
-        //UPDATE
-        //delete children and repopulate
-        var myNode = document.getElementById("marquee");
-        while (myNode.firstChild) {
-            myNode.removeChild(myNode.firstChild);
-        }
-        
-        for(var i=0; i< newsList.length;i++)
-        {
-            var CSPAN=document.createElement("SPAN");
-            CSPAN.id="newsSpan_"+toString(i);
-            CSPAN.innerHTML="<strong>"+newsList[i].header+"</strong>:   "+newsList[i].text+"               </span>";
-            myNode.appendChild(CSPAN)
-
-        }
-
+        return n === null || n === undefined ? "\u2013" : Number(n).toLocaleString();
     }
-    else if( document.getElementById("newsstand").children.length!=0 && newsList.length ==0)
+    function FmtDuration(sec)
     {
-        //DESTROY
-        //console.log("EXISTS")
-        var myNode = document.getElementById("newsstand");
-        while (myNode.firstChild) {
-            myNode.removeChild(myNode.firstChild);
+        if(sec === null || sec === undefined)
+            return "\u2013";
+        sec = Math.round(sec);
+        var d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+        if(d > 0) return d + "d " + h + "h";
+        if(h > 0) return h + "h " + m + "m";
+        return m + "m";
+    }
+    function SetKpi(id, val, sub, level)
+    {
+        var el = document.getElementById(id);
+        el.className = "health-kpi" + (level ? " " + level : "");
+        el.querySelector(".val").textContent = val;
+        el.querySelector(".sub").textContent = sub || "";
+        el.title = sub || "";
+    }
+    function RenderHealth(h)
+    {
+        if(!h || h.error)
+        {
+            document.getElementById("healthFoot").textContent = "health unavailable" + (h && h.error ? " (" + h.error + ")" : "");
+            return;
+        }
+        lastHealth = h;
+        var q = h.queue;
+        SetKpi("hk-attempts", FmtNum(h.finished), FmtNum(h.created) + " new attempts");
+        var sp = h.successPct;
+        SetKpi("hk-success", sp === null ? "\u2013" : sp + "%", FmtNum(h.success) + " ok \u00b7 " + FmtNum(h.failed) + " failed",
+            sp === null ? "" : sp >= 90 ? "good" : sp >= 75 ? "warn" : sp >= 50 ? "orange" : "bad");
+        SetKpi("hk-idle", FmtNum(q.idle), "+" + FmtNum(h.createdPerHour) + "/h queued");
+        SetKpi("hk-running", FmtNum(q.running), FmtNum(q.held) + " held in window", q.held > q.running ? "warn" : "");
+        var net = h.createdPerHour - h.startsPerHour;
+        var trend = Math.abs(net) < 1 ? "queue steady" : "queue " + (net > 0 ? "\u2191 " : "\u2193 ") + FmtNum(Math.round(Math.abs(net))) + "/h";
+        if(q.idle === 0)
+            SetKpi("hk-eta", "0s", q.running === 0 ? "nothing idle or running" : "nothing idle", "good");
+        else if(h.etaHours === null)
+            SetKpi("hk-eta", "\u221e", "no completions in 24 h", "bad");
+        else
+            SetKpi("hk-eta", h.etaHours > 720 ? "> 30d" : FmtDuration(h.etaHours * 3600),
+                "at " + FmtNum(h.completionsPerHour) + "/h \u00b7 " + trend,
+                h.etaHours > 240 ? "bad" : h.etaHours >= 120 ? "orange" : h.etaHours >= 48 ? "warn" : "good");
+        SetKpi("hk-throughput", FmtNum(h.throughputPerHour) + "/h", "window average");
+        SetKpi("hk-starts", FmtNum(h.startsPerHour) + "/h", "avg over " + h.rateHours + " h");
+        SetKpi("hk-wall", FmtDuration(h.avgWallSec), "successful attempts");
+        document.getElementById("healthFoot").textContent = "updated " + new Date(h.generated).toLocaleTimeString()
+            + (h.window.live ? "" : " \u00b7 " + h.window.label);
+
+        var pieEl = document.getElementById("healthPie"), hourEl = document.getElementById("healthHourly");
+        // Plotly cannot measure a hidden tab; ShowHeaderTab re-renders when it becomes visible
+        if(!pieEl.clientWidth || !hourEl.clientWidth)
+            return;
+        var font = {color: "#ddd", size: 10, family: getComputedStyle(document.getElementById("health")).fontFamily};
+        var config = {displayModeBar: false};
+        var MAX_SLICES = 6, nB = h.buckets.length, bLabel = BucketLabel(h.window.bucketSec);
+        // global top causes fix the colours so a cause keeps its colour in the per-bucket donut
+        var topCauses = Object.keys(h.causes).slice(0, MAX_SLICES);
+        var causeColor = {other: HEALTH_OTHER_COLOR};
+        topCauses.forEach(function(k, i){ causeColor[k] = HEALTH_FAIL_PALETTE[i % HEALTH_FAIL_PALETTE.length]; });
+
+        // a locked bar is remembered by bucket key so it stays put as the window slides
+        var selIdx = null;
+        for(var bi = 0; bi < nB; bi++)
+            if(h.buckets[bi].k === healthHourSel)
+                selIdx = bi;
+        if(selIdx === null)
+            healthHourSel = null;
+        var src = selIdx === null ? h.causes : h.buckets[selIdx].causes;
+        var labels = [], values = [], other = 0;
+        Object.keys(src).sort(function(a, b){ return src[b] - src[a]; }).forEach(function(k){
+            if(selIdx === null ? topCauses.indexOf(k) >= 0 : labels.length < MAX_SLICES) { labels.push(k); values.push(src[k]); }
+            else other += src[k];
+        });
+        if(other > 0) { labels.push("other"); values.push(other); }
+        var failedShown = values.reduce(function(a, b){ return a + b; }, 0);
+        if(selIdx !== null || (healthTracked !== null && labels.indexOf(healthTracked) < 0))
+            healthTracked = null;
+        var extra = 0;
+        var colors = labels.map(function(l){ return causeColor[l] || HEALTH_EXTRA_PALETTE[extra++ % HEALTH_EXTRA_PALETTE.length]; });
+        function trackedCount(hourCauses)
+        {
+            var n = 0;
+            Object.keys(hourCauses).forEach(function(k){
+                var inTop = topCauses.indexOf(k) >= 0;
+                if((healthTracked === "other" && !inTop) || k === healthTracked)
+                    n += hourCauses[k];
+            });
+            return n;
+        }
+        // legend beside the donut when there is room, underneath otherwise. The pie domain is fixed and margin
+        // autoexpand is off, so a long legend (many causes on a small screen) can never squeeze the donut away.
+        var pieWide = pieEl.clientWidth > 320;
+        var shortLabels = labels.map(function(l){ return l.length > 22 ? l.substr(0, 21) + "\u2026" : l; });
+        var pieDomain = {x: [0, 0.55], y: [0, 1]};
+        if(!pieWide)
+        {
+            // estimate the wrapped legend height: ~5.5 px per 9 px glyph plus ~40 px for swatch and gap
+            var plotH = Math.max(1, pieEl.clientHeight - 38), plotW = Math.max(1, pieEl.clientWidth - 16);
+            var itemW = 40 + 5.5 * shortLabels.reduce(function(m, l){ return Math.max(m, l.length); }, 0);
+            var rows = Math.ceil(shortLabels.length / Math.max(1, Math.floor(plotW / itemW)));
+            var legendFrac = Math.min(0.5, (rows * 18 + 6) / plotH);
+            pieDomain = {x: [0, 1], y: [legendFrac + 0.02, 1]};
+        }
+        var hint = function(t){ return " <span style='font-size:9px;color:#777'>(" + t + ")</span>"; };
+        // titles as left-aligned annotations: this Plotly build always centres layout.title, which hits the legends
+        var chartTitle = function(t){ return {text: t, showarrow: false, xref: "paper", yref: "paper", x: 0, y: 1,
+            xanchor: "left", yanchor: "bottom", yshift: 8, font: {color: "#8ad4ff", size: 12}}; };
+        var pieLayout = {
+            width: pieEl.clientWidth, height: pieEl.clientHeight,
+            paper_bgcolor: "black", plot_bgcolor: "black", font: font,
+            margin: {l: 8, r: 8, t: 30, b: 8, autoexpand: false}, showlegend: true,
+            uniformtext: {mode: "hide", minsize: 8},
+            legend: pieWide
+                ? {orientation: "v", x: 0.58, xanchor: "left", y: 0.5, yanchor: "middle", font: {color: "#ddd", size: 10}}
+                : {orientation: "h", x: 0.5, xanchor: "center", y: pieDomain.y[0] - 0.02, yanchor: "top", font: {color: "#ddd", size: 9}}
+        };
+        // explicit anchors: Plotly's "auto" anchoring shifts paper annotations that sit off-centre in the figure
+        var holeCenter = {xref: "paper", yref: "paper", xanchor: "center", yanchor: "middle",
+            x: (pieDomain.x[0] + pieDomain.x[1]) / 2, y: (pieDomain.y[0] + pieDomain.y[1]) / 2};
+        var holeD = 0.45 * Math.min((pieDomain.x[1] - pieDomain.x[0]) * (pieEl.clientWidth - 16),
+            (pieDomain.y[1] - pieDomain.y[0]) * (pieEl.clientHeight - 38));
+        lastPieGeom = {cx: 8 + (pieDomain.x[0] + pieDomain.x[1]) / 2 * (pieEl.clientWidth - 16),
+            cy: 30 + (1 - (pieDomain.y[0] + pieDomain.y[1]) / 2) * (pieEl.clientHeight - 38), r: holeD / 2};
+        if(values.length === 0)
+            pieLayout.annotations = [$.extend({text: "no failures", showarrow: false, font: {color: "#6fdc6f", size: 13}}, holeCenter)];
+        else
+            pieLayout.annotations = [$.extend({text: "<b>" + FmtNum(failedShown) + "</b>" + (holeD >= 64 ? "<br>failed" : ""),
+                showarrow: false, font: {color: "#ff5a3c", size: holeD >= 64 ? 11 : 12}}, holeCenter)];
+        pieLayout.annotations.push(chartTitle(selIdx !== null
+            ? "Failures " + (h.window.bucketSec >= 86400 ? h.buckets[selIdx].t.substr(5, 5) : h.buckets[selIdx].t.substr(5)) + hint("click bar to release")
+            : "Failure causes" + (values.length ? hint(healthTracked === null ? "click to track" : "click again to stop") : "")));
+        // hover shows the full cause name (legend labels may be truncated); text+hoverinfo works in this Plotly 1.36
+        // an empty pie trace crashes Plotly 1.36 (castOption on a slice with no points), so draw none
+        Plotly.react("healthPie", values.length === 0 ? [] : [{type: "pie", labels: shortLabels, values: values, hole: 0.45, sort: false,
+            domain: pieDomain,
+            text: labels.map(function(l, i){ return l + "<br>" + FmtNum(values[i]); }),
+            textinfo: "percent", textposition: "inside", insidetextorientation: "horizontal",
+            textfont: {size: 10}, hoverinfo: "text+percent",
+            pull: labels.map(function(l){ return l === healthTracked ? 0.08 : 0; }),
+            marker: {colors: colors, line: {color: "black", width: 1}}}], pieLayout, config);
+        lastPieLabels = labels;
+        lastPieValues = values;
+        lastPieTotal = failedShown;
+        lastPieHidden = Object.keys(src).filter(function(k){ return labels.indexOf(k) < 0; });
+        if(!pieEl.healthClickBound)
+        {
+            pieEl.on("plotly_click", function(e){
+                if(healthHourSel !== null)
+                    return;
+                var pt = e.points[0], label = lastPieLabels[pt.pointNumber !== undefined ? pt.pointNumber : pt.i];
+                healthTracked = healthTracked === label ? null : label;
+                RenderHealth(lastHealth);
+            });
+            pieEl.on("plotly_hover", function(e){
+                var pt = e.points[0];
+                pieHoverIdx = pt.pointNumber !== undefined ? pt.pointNumber : pt.i;
+            });
+            pieEl.on("plotly_unhover", function(){ pieHoverIdx = null; });
+            pieEl.addEventListener("contextmenu", OnHealthPieContext);
+            pieEl.healthClickBound = true;
+        }
+        var hkRunEl = document.getElementById("hk-running");
+        if(!hkRunEl.heldClickBound)
+        {
+            hkRunEl.addEventListener("contextmenu", OnHeldKpiContext);
+            hkRunEl.heldClickBound = true;
+        }
+
+        var x = [], ok = [], bad = [], tracked = [], hover = [];
+        for(var i = 0; i < nB; i++)
+        {
+            var bk = h.buckets[i], hc = bk.causes;
+            var t = healthTracked === null ? 0 : trackedCount(hc);
+            x.push(bk.t);
+            ok.push(bk.ok);
+            tracked.push(t);
+            bad.push(bk.fail - t);
+            var lines = Object.keys(hc).sort(function(a, b){ return hc[b] - hc[a]; }).slice(0, 6)
+                .map(function(k){ return k + ": " + FmtNum(hc[k]); });
+            hover.push("<b>" + FmtNum(bk.fail) + " failed</b>" + (lines.length ? "<br>" + lines.join("<br>") : ""));
+        }
+        var opacity = x.map(function(v, i){ return selIdx === null || i === selIdx ? 1 : 0.3; });
+        var traces = [{type: "bar", x: x, y: ok, name: "ok", marker: {color: "#6fdc6f", opacity: opacity}, hoverinfo: "y+name"}];
+        if(healthTracked !== null)
+            traces.push({type: "bar", x: x, y: tracked, name: healthTracked, text: hover, textposition: "none", hoverinfo: "text",
+                marker: {color: colors[labels.indexOf(healthTracked)], line: {color: "#fff", width: 1}}});
+        traces.push({type: "bar", x: x, y: bad, name: healthTracked === null ? "failed" : "other failed", text: hover, textposition: "none", hoverinfo: "text",
+            marker: {color: healthTracked === null ? "#ff5a3c" : "rgba(255, 90, 60, 0.3)", opacity: opacity}});
+        Plotly.react("healthHourly", traces, {
+            width: hourEl.clientWidth, height: hourEl.clientHeight,
+            annotations: [chartTitle(healthTracked !== null ? "Tracking" : "Finished per " + bLabel + (selIdx === null ? hint("click a bar") : ""))],
+            barmode: "stack", bargap: 0.2,
+            paper_bgcolor: "black", plot_bgcolor: "black", font: font,
+            margin: {l: 52, r: 10, t: 30, b: 38}, showlegend: hourEl.clientWidth >= 420,
+            legend: {orientation: "h", x: 1, xanchor: "right", y: 1.02, yanchor: "bottom", font: {color: "#ddd", size: 10}},
+            xaxis: {title: "JLab time", titlefont: {size: 11, color: "#fff"}, type: "date", gridcolor: "#1a1a1a", zeroline: false},
+            yaxis: {title: "attempts / " + bLabel, titlefont: {size: 11, color: "#fff"}, gridcolor: "#222", zeroline: false}
+        }, config);
+        if(!hourEl.healthClickBound)
+        {
+            hourEl.on("plotly_click", function(e){
+                var k = lastHealth.buckets[e.points[0].pointNumber].k;
+                healthHourSel = healthHourSel === k ? null : k;
+                RenderHealth(lastHealth);
+            });
+            hourEl.healthClickBound = true;
         }
     }
-    news_lock=!news_lock
-  }
-    
-    document.addEventListener("mousemove",function (e){locX=e.clientX;locY=e.clientY;})
-
-
-    document.addEventListener("contextmenu",function(e){
-
-        if(foreman)
+    // the window the donut currently describes: the locked bar's bucket, else the panel window ("" = up to now)
+    function HealthLogWindow()
+    {
+        var w = lastHealth.window;
+        for(var i = 0; i < lastHealth.buckets.length; i++)
         {
-            e.preventDefault();
-            //console.log(e.pageX + "," + e.pageY);
-            //$("#cntnr").css("left",e.clientX);
-            //$("#cntnr").css("top",e.clientY);
-            windH=$(window).height()
-            locX=e.clientX;
-            locY=e.clientY;
-            
-
-            mouseOverObject=document.elementFromPoint(locX,locY)
-            
-            if(mouseOverObject.tagName != "TD")
-            {
-                return
-            }
-            document.getElementById("cntnr_contextHeader").innerHTML="<b>Project "+mouseOverObject.parentNode.childNodes[1].innerHTML+"<b>";
-            //console.log(mouseOverObject)
-            if(locY/windH > 0.5)
-            {
-                //console.log("at bottom")
-                $("#cntnr").css({'left':e.clientX, 'top':e.clientY-document.getElementById("cntnr").clientHeight, 'position':"flex"})
-                $("#cntnr").fadeIn(200,startFocusOut());
-                
-            }
-            else
-            {
-                //console.log("at top")
-                $("#cntnr").css({'left':e.clientX, 'top':e.clientY, 'position':"flex"})
-                $("#cntnr").fadeIn(200,startFocusOut());
-            }
-
-
+            if(lastHealth.buckets[i].k !== healthHourSel)
+                continue;
+            var t = lastHealth.buckets[i].t;
+            var end = new Date(Date.parse(t.replace(" ", "T") + ":00Z") + w.bucketSec * 1000).toISOString().substr(0, 16).replace("T", " ");
+            return {from: t < w.from ? w.from : t, to: end <= w.to ? end : (w.live ? "" : w.to)};
+        }
+        return {from: w.from, to: w.live ? "" : w.to};
+    }
+    var healthLogsReq = null;
+    function OnHealthPieContext(e)
+    {
+        if(!canLogs || !lastHealth || !lastPieLabels.length)
+            return;
+        var r = this.getBoundingClientRect(), g = lastPieGeom;
+        var center = g && Math.sqrt(Math.pow(e.clientX - r.left - g.cx, 2) + Math.pow(e.clientY - r.top - g.cy, 2)) <= g.r;
+        if(!center && pieHoverIdx === null)
+            return;
+        e.preventDefault();
+        var w = HealthLogWindow(), span = w.from + " \u2013 " + (w.to || "now"), head, modes, what;
+        if(center)
+        {
+            // every cause in the donut ("other" included) = every failure, so no mode filter
+            head = "All failures";
+            modes = [];
+            what = "all " + FmtNum(lastPieTotal) + " failures";
         }
         else
         {
-            e.preventDefault();
-            windH=$(window).height()
-            locX=e.clientX;
-            locY=e.clientY;
-            displaylocY=locY
-            //console.log(e.clientY)
-            //console.log(e.pageY)
-            //console.log(windH)
-            mouseOverObject=document.elementFromPoint(locX,locY)
-            
-            
-            if(mouseOverObject.tagName != "TD")
-            {
-                return
-            }
-            document.getElementById("ucntnr_contextHeader").innerHTML="<b>Project "+mouseOverObject.parentNode.childNodes[1].innerHTML+"<b>";
-            if(locY/windH > 0.5)
-            {
-                //console.log("at bottom")
-                $("#ucntnr").css({'left':e.clientX, 'top':e.clientY-document.getElementById("ucntnr").clientHeight, 'position':"flex"})
-                $("#ucntnr").fadeIn(200,startFocusOut());
-                
-            }
-            else
-            {
-                //console.log("at top")
-                $("#ucntnr").css({'left':e.clientX, 'top':e.clientY, 'position':"flex"})
-                $("#ucntnr").fadeIn(200,startFocusOut());
-            }
-
+            head = lastPieLabels[pieHoverIdx];
+            modes = head === "other" ? lastPieHidden.slice() : [head];
+            what = (head === "other" ? "\"other\" (" + lastPieHidden.length + " causes)" : "\"" + head + "\"") + " failures (" + FmtNum(lastPieValues[pieHoverIdx]) + ")";
         }
-});
-
-   function SetSceneGlobe()
-   { 
-    var globe3d = document.getElementById("globe");
-    if(globe)
+        healthLogsReq = {params: {scope: "window", from: w.from, to: w.to, modes: modes}, desc: what + ", " + span};
+        OpenCtxMenu(document.getElementById("healthLogsMenu"), (head.length > 40 ? head.substr(0, 39) + "\u2026" : head) + " \u00b7 " + span, e.clientX, e.clientY);
+    }
+    function DoHealthLogs(analyze)
     {
-        globe.renderer.dispose()
-    disposeHierarchy (globe.points, disposeNode);
-    disposeHierarchy (globe, disposeNode);
-    disposeHierarchy (globe.scene, disposeNode);
-    
-    globe3d.innerHTML="";
+        var req = healthLogsReq;
+        HideProjectMenus();
+        if(req)
+            RequestLogs(req.params, req.desc, analyze);
+    }
+    // directs the librarian to run condor_q for every currently running/held attempt and ship the hold reasons like logs
+    var heldLogsReq = null;
+    function OnHeldKpiContext(e)
+    {
+        if(!canLogs || !lastHealth)
+            return;
+        e.preventDefault();
+        var q = lastHealth.queue, w = lastHealth.window, to = w.live ? "" : w.to;
+        heldLogsReq = {params: {scope: "held", from: w.from, to: to},
+                       desc: FmtNum(q.held) + " held jobs (" + w.from + " \u2013 " + (to || "now") + ")"};
+        OpenCtxMenu(document.getElementById("heldLogsMenu"), "Held jobs", e.clientX, e.clientY);
+    }
+    function DoHeldLogs(analyze)
+    {
+        var req = heldLogsReq;
+        HideProjectMenus();
+        if(req)
+            RequestLogs(req.params, req.desc, analyze);
     }
 
-    globe = new DAT.Globe( globe3d );
+    var logReqs = {}, logReqTimer = null, logReqsOpen = true;
+    function RequestLogs(params, desc, analyze)
+    {
+        if(!confirm((analyze ? "Retrieve and analyze logs: " : "Retrieve logs: ") + desc + "?"))
+            return;
+        if(analyze)
+        {
+            params = $.extend({}, params, {analyze: 1});
+            desc = "AI: " + desc;
+        }
+        $.ajax({url: "./php/requestLogs.php", method: "POST", data: params, dataType: "json",
+                headers: {"X-Requested-With": "XMLHttpRequest"}})
+            .done(function(r){
+                if(!r.requests || !r.requests.length)
+                {
+                    alert(r.message || "Nothing to retrieve.");
+                    return;
+                }
+                r.requests.forEach(function(q){
+                    logReqs[q.id] = {desc: desc, SubmitHost: q.host, failures: q.failures, Status: "queued"};
+                });
+                logReqsOpen = true;
+                SaveLogReqs();
+                PollLogReqs(true);
+            })
+            .fail(function(x){
+                alert("Log request failed: " + ((x.responseJSON && x.responseJSON.error) || x.status || "network error"));
+            });
+    }
+    function LogReqPending(q)
+    {
+        var ai = Number(q.AnalysisRequested);
+        return q.Status === "queued" || q.Status === "running" || (q.Status === "done" && ai >= 1 && ai <= 5);
+    }
+    var AI_STAGES = {"-1": "AI analysis failed", 1: "AI analysis queued", 2: "AI analysis starting", 3: "AI reading logs",
+                     4: "AI analyzing", 5: "AI emailing report", 6: "AI report emailed"};
+    function SaveLogReqs()
+    {
+        try
+        {
+            localStorage.setItem("mcLogReqs", JSON.stringify(logReqs));
+            localStorage.setItem("mcLogReqsOpen", logReqsOpen ? "1" : "0");
+        }
+        catch(err) {}
+        RenderLogReqs();
+    }
+    function PollLogReqs(now)
+    {
+        clearTimeout(logReqTimer);
+        var pending = Object.keys(logReqs).filter(function(id){ return LogReqPending(logReqs[id]); });
+        if(!pending.length)
+            return;
+        logReqTimer = setTimeout(function(){
+            if(!PollAllowed())
+                return PollLogReqs();
+            $.getJSON("./php/requestLogs.php", {ids: pending.join(",")}).done(function(r){
+                (r.requests || []).forEach(function(q){ if(logReqs[q.ID]) $.extend(logReqs[q.ID], q); });
+                SaveLogReqs();
+            }).always(function(){ PollLogReqs(); });
+        }, now ? 1000 : 10000);
+    }
+    // the list unfurls under the Librarian heartbeat card, which toggles it; a double-click opens the archive modal
+    function RenderLogReqs()
+    {
+        var box = document.getElementById("logReqBox"), card = document.getElementById("hb-librarian");
+        var name = card.querySelector(".hb-name"), ids = Object.keys(logReqs).sort(function(a, b){ return b - a; });
+        $(box).empty();
+        if(!ids.length)
+        {
+            box.hidden = true;
+            card.removeAttribute("data-reqs");
+            card.removeAttribute("aria-expanded");
+            name.textContent = "Librarian";
+            name.title = "double-click for all available log bundles";
+            return;
+        }
+        var pending = ids.filter(function(id){ return LogReqPending(logReqs[id]); }).length;
+        card.setAttribute("data-reqs", "");
+        card.setAttribute("aria-expanded", logReqsOpen ? "true" : "false");
+        name.textContent = "Librarian " + (logReqsOpen ? "\u25be" : "\u25b8") + " " + (pending ? pending + "/" : "") + ids.length;
+        name.title = (pending ? pending + " of " : "") + ids.length + " log requests " + (pending ? "pending" : "") + " \u00b7 click to " + (logReqsOpen ? "hide" : "show")
+            + " \u00b7 double-click for all available log bundles";
+        box.hidden = !logReqsOpen;
+        if(!logReqsOpen)
+            return;
+
+        if(pending < ids.length)
+        {
+            var clear = document.createElement("button");
+            clear.type = "button";
+            clear.className = "logreq-clear";
+            clear.textContent = "clear finished";
+            clear.onclick = function(){
+                ids.forEach(function(id){ if(!LogReqPending(logReqs[id])) delete logReqs[id]; });
+                SaveLogReqs();
+            };
+            box.appendChild(clear);
+        }
+        ids.forEach(function(id){
+            var q = logReqs[id], row = document.createElement("div"), top = document.createElement("div");
+            var idEl = document.createElement("span"), st = document.createElement("span"), desc = document.createElement("div");
+            var msg = q.Message ? String(q.Message).split("\n")[0] : "";
+            var path = q.ResultPath ? String(q.ResultPath).replace(/^[^:\/]*:/, "") : "";
+            row.className = "logreq " + q.Status;
+            row.title = "R" + id + " \u00b7 " + q.desc + " \u00b7 " + q.SubmitHost + (msg ? "\n" + msg : "") + (path ? "\n" + path : "");
+            top.className = "logreq-top";
+            idEl.textContent = "R" + id;
+            st.className = "logreq-st";
+            // a finished request can still come back empty: nothing matched, or the log files were already gone
+            var none = q.Status === "done" && q.NAttempts !== undefined && q.NAttempts !== null && Number(q.NAttempts) === 0;
+            var gone = q.Status === "done" && Number(q.NAttempts) > 0 && q.NFilesCopied !== undefined && Number(q.NFilesCopied) === 0;
+            if(none || gone)
+                row.className += " empty";
+            st.textContent = none ? "none found" : gone ? "logs gone" : q.Status === "done" && q.NAttempts !== undefined && q.NAttempts !== null ? FmtNum(q.NAttempts) + " logs" : q.Status;
+            top.appendChild(idEl);
+            top.appendChild(st);
+            desc.className = "logreq-desc";
+            desc.textContent = (q.Status === "failed" || none || gone) && msg ? msg : q.desc;
+            row.appendChild(top);
+            row.appendChild(desc);
+            var aiText = q.Status === "done" ? AI_STAGES[Number(q.AnalysisRequested)] : null;
+            if(aiText)
+            {
+                var ai = document.createElement("div"), aiFail = /\nAI analysis failed: ([^\n]*)/.exec(String(q.Message || ""));
+                ai.className = "logreq-desc";
+                ai.textContent = aiText;
+                if(aiFail)
+                    ai.title = aiFail[1];
+                row.appendChild(ai);
+            }
+            if(q.Status === "done" && q.ResultPath)
+            {
+                var actions = LogBundleActions(id, path, q.ResultPath.replace(/^.*\//, ""), function(){
+                    // deferred so the download starts before the row disappears
+                    setTimeout(function(){ delete logReqs[id]; SaveLogReqs(); }, 500);
+                });
+                if(CanAnalyze(q.AnalysisRequested))
+                    actions.appendChild(AnalyzeButton(id, String(q.desc).replace(/^AI: /, ""), q.SubmitHost, q.ResultPath));
+                row.appendChild(actions);
+            }
+            box.appendChild(row);
+        });
+    }
+    // never analyzed (0) or the analysis failed (-1)
+    function CanAnalyze(stage)
+    {
+        return canLogs && canAnalyze && (Number(stage) === 0 || Number(stage) === -1);
+    }
+    // AI analysis of a result file the librarian already shipped; tracked like any AI request
+    function AnalyzeButton(id, desc, host, resultPath)
+    {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.textContent = "AI analyze";
+        b.title = "Email yourself an AI analysis of R" + id;
+        b.onclick = function(){
+            if(!confirm("Analyze logs: R" + id + " (" + desc + ")?"))
+                return;
+            b.disabled = true;
+            $.ajax({url: "./php/requestLogs.php", method: "POST", data: {analyzeID: id}, dataType: "json",
+                    headers: {"X-Requested-With": "XMLHttpRequest"}})
+                .done(function(){
+                    logReqs[id] = $.extend(logReqs[id] || {SubmitHost: host, Status: "done", ResultPath: resultPath},
+                        {desc: "AI: " + desc, AnalysisRequested: 1});
+                    logReqsOpen = true;
+                    SaveLogReqs();
+                    PollLogReqs(true);
+                    if(logArchiveOpen)
+                        LoadLogArchive();
+                })
+                .fail(function(x){
+                    b.disabled = false;
+                    alert("AI analysis request failed: " + ((x.responseJSON && x.responseJSON.error) || x.status || "network error"));
+                });
+        };
+        return b;
+    }
+    function LogBundleActions(id, path, fileName, onDownload)
+    {
+        var actions = document.createElement("div"), cp = document.createElement("button");
+        actions.className = "logreq-actions";
+        if(id !== null)
+        {
+            var dl = document.createElement("a"), icon = document.createElement("span");
+            dl.href = "./php/downloadLogs.php?id=" + encodeURIComponent(id);
+            icon.className = "save-icon";
+            icon.setAttribute("aria-hidden", "true");
+            dl.appendChild(icon);
+            dl.appendChild(document.createTextNode(/\.txt$|\.log$/.test(fileName) ? " txt" : " tar"));
+            dl.title = "Download " + fileName;
+            dl.addEventListener("click", function(e){
+                e.preventDefault();
+                DownloadBundle(id, onDownload);
+            });
+            actions.appendChild(dl);
+        }
+        cp.type = "button";
+        cp.textContent = "copy path";
+        cp.title = path;
+        cp.onclick = function(){
+            if(navigator.clipboard)
+                navigator.clipboard.writeText(path).then(function(){ cp.textContent = "copied"; });
+        };
+        actions.appendChild(cp);
+        return actions;
+    }
+    // the bundle can be purged at any time, so check first: a failed direct download would replace the dashboard
+    function DownloadBundle(id, onDownload)
+    {
+        $.ajax({url: "./php/downloadLogs.php", data: {id: id, check: 1}, dataType: "text", cache: false})
+            .done(function(){
+                window.location.href = "./php/downloadLogs.php?id=" + encodeURIComponent(id);
+                if(onDownload)
+                    onDownload();
+            })
+            .fail(function(x){
+                alert("Cannot download R" + id + ": " + (x.responseText || x.status || "network error"));
+                if(logArchiveOpen)
+                    LoadLogArchive();
+            });
+    }
+
+    var logArchiveOpen = false, logArchive = null, logArchiveTimer = null, logArchiveSeq = 0, LOG_ARCHIVE_POLL_MS = 30000;
+    function FmtBytes(n)
+    {
+        var u = ["B", "KB", "MB", "GB", "TB"], i = 0;
+        for(; n >= 1024 && i < u.length - 1; i++)
+            n /= 1024;
+        return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + " " + u[i];
+    }
+    function SetLogArchive(open)
+    {
+        var modal = document.getElementById("logArchiveModal");
+        logArchiveOpen = open;
+        logArchiveSeq++;
+        clearTimeout(logArchiveTimer);
+        logArchive = null;
+        $(document).off(".logarchive");
+        modal.hidden = !open;
+        if(!open)
+        {
+            document.getElementById("hb-librarian").focus({preventScroll: true});
+            return;
+        }
+        RenderLogArchive();
+        LoadLogArchive();
+        document.getElementById("logArchiveSearch").value = "";
+        document.getElementById("logArchiveSearch").focus({preventScroll: true});
+        $(document).on("keydown.logarchive", function(e){ if(e.key === "Escape") SetLogArchive(false); });
+    }
+    // polled while open so purged bundles drop out
+    function LoadLogArchive()
+    {
+        clearTimeout(logArchiveTimer);
+        if(!logArchiveOpen)
+            return;
+        var seq = logArchiveSeq;
+        var next = function(){ logArchiveTimer = setTimeout(LoadLogArchive, LOG_ARCHIVE_POLL_MS); };
+        if(!PollAllowed())
+            return next();
+        $.getJSON("./php/logArchive.php").done(function(r){
+            if(seq === logArchiveSeq) logArchive = r;
+        }).fail(function(x){
+            if(seq === logArchiveSeq) logArchive = {error: (x.responseJSON && x.responseJSON.error) || x.status || "network error"};
+        }).always(function(){
+            if(seq !== logArchiveSeq)
+                return;
+            RenderLogArchive();
+            next();
+        });
+    }
+    function RenderLogArchive()
+    {
+        var box = document.getElementById("logArchiveList"), files = logArchive && logArchive.files;
+        // "R12" or "12": request numbers containing the digits
+        var q = document.getElementById("logArchiveSearch").value.trim().replace(/^r/i, "");
+        var shown = files && q ? files.filter(function(f){ return String(f.id).indexOf(q) >= 0; }) : files;
+        $(box).empty();
+        document.getElementById("logArchiveTitle").textContent = "Available bundles"
+            + (files ? " (" + (q ? shown.length + " of " : "") + (logArchive.total > files.length ? files.length + " of " + logArchive.total : files.length) + ")" : "");
+        function note(text)
+        {
+            var d = document.createElement("div");
+            d.className = "logreq-desc";
+            d.textContent = text;
+            box.appendChild(d);
+        }
+        if(!logArchive)
+            return note("loading\u2026");
+        if(logArchive.error)
+            return note("unavailable (" + logArchive.error + ")");
+        if(!files.length)
+            return note("no log bundles on disk");
+        if(!shown.length)
+            return note("no bundle matches R" + q);
+        shown.forEach(function(f){
+            var row = document.createElement("div"), top = document.createElement("div");
+            var idEl = document.createElement("span"), st = document.createElement("span");
+            var desc = document.createElement("div"), who = document.createElement("div");
+            row.className = "logreq done archived";
+            row.title = f.name + (f.desc ? "\n" + f.desc : "") + (f.by ? "\nrequested by " + f.by + " on " + f.host : "")
+                + (f.completed ? "\nfinished " + f.completed : "") + "\n" + f.path;
+            top.className = "logreq-top";
+            idEl.textContent = "R" + f.id;
+            st.className = "logreq-st";
+            st.textContent = f.nAttempts !== null && f.nAttempts !== undefined ? FmtNum(f.nAttempts) + " logs" : FmtBytes(f.size);
+            top.appendChild(idEl);
+            top.appendChild(st);
+            desc.className = "logreq-desc";
+            desc.textContent = f.desc || f.name;
+            who.className = "logreq-desc";
+            who.textContent = (f.by ? f.by + " \u00b7 " : "") + FmtBytes(f.size) + " \u00b7 " + (f.completed || f.mtime);
+            row.appendChild(top);
+            row.appendChild(desc);
+            row.appendChild(who);
+            if(AI_STAGES[f.ai])
+            {
+                var ai = document.createElement("div");
+                ai.className = "logreq-desc";
+                ai.textContent = AI_STAGES[f.ai];
+                row.appendChild(ai);
+            }
+            var actions = LogBundleActions(f.downloadable ? f.id : null, f.path, f.name);
+            if(f.downloadable && CanAnalyze(f.ai))
+                actions.appendChild(AnalyzeButton(f.id, f.desc || f.name, f.host, f.path));
+            row.appendChild(actions);
+            box.appendChild(row);
+        });
+    }
+    // a double-click is click, click, dblclick: the dblclick undoes the first click's toggle, then opens the archive
+    var logReqClickUndo = null;
+    function ToggleLogReqs(e)
+    {
+        if(e.type === "keydown" && e.key !== "Enter" && e.key !== " ")
+            return;
+        if(e.type === "click" && e.detail > 1)
+            return;
+        logReqClickUndo = null;
+        if(e.type === "keydown" && e.shiftKey)
+        {
+            e.preventDefault();
+            SetLogArchive(true);
+            return;
+        }
+        if(!this.hasAttribute("data-reqs"))
+            return;
+        e.preventDefault();
+        logReqsOpen = !logReqsOpen;
+        SaveLogReqs();
+        logReqClickUndo = function(){ logReqsOpen = !logReqsOpen; SaveLogReqs(); };
+    }
+    function OnLibrarianDblClick(e)
+    {
+        e.preventDefault();
+        if(window.getSelection)
+            window.getSelection().removeAllRanges();
+        if(logReqClickUndo)
+            logReqClickUndo();
+        logReqClickUndo = null;
+        SetLogArchive(true);
+    }
+    function InitLogReqs()
+    {
+        document.querySelectorAll(".logs-only").forEach(function(el){ el.style.display = canLogs ? "" : "none"; });
+        document.querySelectorAll(".analyze-only").forEach(function(el){ el.style.display = canLogs && canAnalyze ? "" : "none"; });
+        if(!canLogs)
+            return;
+        try
+        {
+            logReqs = JSON.parse(localStorage.getItem("mcLogReqs")) || {};
+            logReqsOpen = localStorage.getItem("mcLogReqsOpen") !== "0";
+        }
+        catch(err) { logReqs = {}; }
+        var card = document.getElementById("hb-librarian");
+        card.setAttribute("data-logs", "");
+        card.setAttribute("role", "button");
+        card.setAttribute("tabindex", "0");
+        card.addEventListener("click", ToggleLogReqs);
+        card.addEventListener("keydown", ToggleLogReqs);
+        card.addEventListener("dblclick", OnLibrarianDblClick);
+        card.addEventListener("contextmenu", function(e){
+            e.preventDefault();
+            OpenCtxMenu(document.getElementById("librarianMenu"), "Librarian", e.clientX, e.clientY);
+        });
+        RenderLogReqs();
+        PollLogReqs(true);
+    }
+
+    var healthResizeTimer;
+    window.addEventListener("resize", function(){
+        clearTimeout(healthResizeTimer);
+        healthResizeTimer = setTimeout(function(){ if(lastHealth) RenderHealth(lastHealth); }, 200);
+    });
+
+    document.addEventListener("contextmenu", function(e){
+        var tr = $(e.target).closest("#ProjTable tbody tr");
+        var data = tr.length && ProjTable ? ProjTable.row(tr[0]).data() : null;
+        if(!data)
+            return;
+        e.preventDefault();
+        // Safari selects the word under a secondary click; drop it so it is not left highlighted
+        if(window.getSelection)
+            window.getSelection().removeAllRanges();
+        OpenProjectMenu(data.ID, e.clientX, e.clientY);
+    });
+
+    // iOS/iPadOS Safari never fires contextmenu, so a long press on a project row opens the menu instead
+    var longPress = {timer: null, fired: false};
+    $(document).on("touchstart", "#ProjTable tbody tr", function(e){
+        var tr = this, t = e.originalEvent.touches[0];
+        clearTimeout(longPress.timer);
+        longPress.fired = false;
+        longPress.timer = setTimeout(function(){
+            var data = ProjTable ? ProjTable.row(tr).data() : null;
+            if(!data)
+                return;
+            longPress.fired = true;
+            OpenProjectMenu(data.ID, t.clientX, t.clientY);
+        }, 550);
+    }).on("touchmove touchcancel", "#ProjTable tbody tr", function(){
+        clearTimeout(longPress.timer);
+    }).on("touchend", "#ProjTable tbody tr", function(e){
+        clearTimeout(longPress.timer);
+        // stop the emulated mousedown/click that would close the menu or open the details pane
+        if(longPress.fired)
+            e.preventDefault();
+    });
+
+// narrow: health/globe/graphs tabs; medium: health + globe/graphs tabs; wide: all three (see Dashboard.css)
+function ShowHeaderTab(which)
+{
+    var info = document.getElementById("headerInfo");
+    info.className = info.className.replace(/\btab-(globe|health|graphs)\b/g, "").trim() + " tab-" + which;
+    document.getElementById("tabGlobeBtn").className = which === "globe" ? "active" : "";
+    document.getElementById("tabHealthBtn").className = which === "health" ? "active" : "";
+    document.getElementById("tabGraphsBtn").className = which === "graphs" ? "active" : "";
+    // the globe canvas cannot size itself while hidden: let it re-measure now that it is visible
+    window.dispatchEvent(new Event("resize"));
+}
+
+   function InitGlobe()
+  {
+    var globe3d = document.getElementById("globe");
+    if(!globe && globe3d && !globeUnavailable)
+    {
+        try
+        {
+            globe = new DAT.Globe( globe3d );
+            var btnCss = "padding:4px 10px;margin-left:6px;cursor:pointer;" +
+                "background:rgba(0,0,0,0.65);border:1px solid #666;border-radius:4px;color:#66ccff;font:12px var(--dashboard-font);";
+            var btnBox = document.getElementById("globeControls");
+            var activeBtn = document.createElement("button");
+            activeBtn.id = "globeAllBtn";
+            activeBtn.textContent = "Total active";
+            activeBtn.title = "Show job locations for all active projects (may be slow)";
+            activeBtn.style.cssText = btnCss;
+            activeBtn.onclick = function(){ ShowAllGeo(); };
+            var everythingBtn = document.createElement("button");
+            everythingBtn.id = "globeEverythingBtn";
+            everythingBtn.textContent = "All projects";
+            everythingBtn.title = "Show every project's job locations (daily snapshot)";
+            everythingBtn.style.cssText = btnCss;
+            everythingBtn.onclick = function(){ ShowEverythingGeo(); };
+            btnBox.appendChild(activeBtn);
+            btnBox.appendChild(everythingBtn);
+            globe3d.style.position = "relative";
+        }
+        catch(err)
+        {
+            // e.g. WebGL disabled / hardware acceleration off / no GPU over remote desktop
+            globeUnavailable = true;
+            globe = undefined;
+            console.warn("Globe disabled: WebGL unavailable.", err);
+            $(globe3d).empty().append($("<div>").text("3D globe unavailable: WebGL is not supported or is disabled in this browser.")
+                .css({color: "#aaa", font: "14px var(--dashboard-font)", padding: "20px"}));
+        }
+    }
+  }
+
+  function SetSceneGlobe()
+   { 
+    InitGlobe();
+    if(!globe)
+        return;
+    globe.clearPoints();
     var xhr = new XMLHttpRequest();
     //console.log("sub: ")
     //console.log(subIPs)
@@ -348,114 +1159,535 @@ var result=[];
     console.log("counted subs")
     console.log(countedsubIPs)
     
+    var toRet=[]
     for(var i=0;i<countedsubIPs.length;i++)
     {
-        toRet=[]
-        
         toRet.push(countedsubIPs[i].lat)
         toRet.push(countedsubIPs[i].long)
-        toRet.push(3*countedsubIPs[i].count/denom)
-        
-        
-
+        toRet.push(2*countedsubIPs[i].count/denom)
+    }
+    if(toRet.length > 0)
+    {
         globe.addData( toRet, {format: 'magnitude', name: "subDATA"} );
         globe.createPoints();
-        // Begin animation
-        globe.animate();
+        globe.setPointsVisible(projGeo.projID < 0);
     }
 
 }
-function SetRunGlobe()
-   { 
-    
-    var rglobe3d = document.getElementById("globe");
-    globe.renderer.dispose()
-    disposeHierarchy (globe.points, disposeNode);
-    disposeHierarchy (globe, disposeNode);
-    disposeHierarchy (globe.scene, disposeNode);
-    rglobe3d.innerHTML="";
-    var rglobe = new DAT.Globe( rglobe3d );
-    console.log(globe.scene)
 
-    var xhr = new XMLHttpRequest();
-    //console.log("sub: ")
-    //console.log(subIPs)
-    var total=[]
-    var longlatarr=[]
-    var baseUrlip= "http://api.ipapi.com/"
-    
-    var countedrunIPs=[]
+// ---- per-project "where did my jobs run" globe view ----
+var GEO_POLL_MS = 5000; // same cadence as the Attempts table reload
+var GEO_ALL_POLL_MS = 15000; // ~one FastOverlord pass; faster only re-reads unchanged data
+var GEO_EVERYTHING_POLL_MS = 24 * 3600 * 1000; // snapshot is rebuilt daily
+var GEO_ALL_MAX_STREAMERS = 400; // beyond this, smaller routes only get bars
+var GEO_COLORS = { running: 0x3399ff, succeeded: 0x33dd55, failed: 0xff3333, mixed: 0xff9900, other: 0x999999 };
+var GEO_SUBMIT_COLOR = 0xffffff, GEO_DEFAULT_ORIGIN_COLOR = 0xffee55;
+// projID is a project number, -1 (none), "all" (active projects) or "everything" (daily whole-DB snapshot)
+var projGeo = { projID: -1, req: 0, timer: null, inflight: false, origin: null, originKey: null, sites: {}, routes: {}, lastData: null, failures: 0, holdUntil: 0 };
 
-    for(var i=0;i<runIPs.length;i++)
+// After a failed poll, skip polls with exponential backoff (honoring the server's retry_after) so a broken
+// endpoint is not hammered: repeated 5xx responses trip the proxy's rate limit and lock out the whole page.
+function GeoBackoff(retryAfterSec)
+{
+    projGeo.failures++;
+    var ms = Math.min(300000, 15000 * Math.pow(2, projGeo.failures - 1));
+    if(retryAfterSec > 0)
+        ms = Math.max(ms, Math.min(retryAfterSec, 3600) * 1000);
+    projGeo.holdUntil = Date.now() + ms;
+}
+var geoLegendCollapsed = false;
+
+function GeoSiteState(s)
+{
+    if(s.running > 0) return "running";
+    if(s.succeeded > 0 && s.failed > 0) return "mixed";
+    if(s.failed > 0) return "failed";
+    if(s.succeeded > 0) return "succeeded";
+    return "other";
+}
+
+function GeoHex(c)
+{
+    return "#" + ("000000" + c.toString(16)).slice(-6);
+}
+
+function GeoBarSegments(site, height)
+{
+    var other = Math.max(0, site.jobs - site.succeeded - site.running - site.failed);
+    var remaining = other + site.succeeded + site.running;
+    var total = remaining + site.failed;
+    if(!total)
+        return [{ fraction: 1, color: GEO_COLORS.other }];
+    var failedFraction = site.failed > 0 ? Math.min(1, Math.max(4 / height, site.failed / total)) : 0;
+    var segments = [];
+    [ [other, GEO_COLORS.other], [site.succeeded, GEO_COLORS.succeeded], [site.running, GEO_COLORS.running] ].forEach(function(part){
+        if(part[0] > 0)
+            segments.push({ fraction: (1 - failedFraction) * part[0] / remaining, color: part[1] });
+    });
+    if(site.failed > 0)
+        segments.push({ fraction: failedFraction, color: GEO_COLORS.failed });
+    return segments;
+}
+
+// packet rate scales with displayed bar height, from 0.2/s up to 2.5/s
+function GeoPacketInterval(height)
+{
+    var rate = 0.2 + 2.3 * Math.max(0, Math.min(1, (height - 8) / 100));
+    return 1000 / rate;
+}
+
+// tolerate a cached globe.js without the packet controls
+function GeoSetPackets(arc, site, routeCount)
+{
+    if(arc && arc.setRate)
+        arc.setRate(GeoPacketInterval(site.h) * (routeCount || 1));
+    if(arc && arc.setPacketColors)
+        arc.setPacketColors(site.segments.map(function(segment){ return segment.color; }));
+}
+
+function ShowProjectGeo(projID)
+{
+    InitGlobe();
+    if(!globe)
+        return;
+    projID = parseInt(projID);
+    if(projGeo.projID !== projID)
+        StartGeo(projID, GEO_POLL_MS, "Locating jobs for project " + projID + "...");
+    PollProjectGeo();
+}
+
+function ShowAllGeo()
+{
+    InitGlobe();
+    if(!globe)
+        return;
+    if(projGeo.projID !== "all")
     {
-        long=null;
-        lat=null;
-        for(var q=0;q<ipTable.length;q++)
-        {
-            if(runIPs[i]==ipTable[q].IP)
-            {
-                long=ipTable[q].Longitude;
-                lat=ipTable[q].Latitude;
-                break;
-            }
-        }
-        var found=false;
-        for(var j=0;j<countedrunIPs.length;j++)
-        {
-            if(countedrunIPs[j].long==long && countedrunIPs[j].lat==lat)
-            {
-                countedrunIPs[j].count=countedrunIPs[j].count+1;
-                found=true;
-                break;
-            }
-
-            
-        }
-        if(!found && long && lat )
-        {
-            countedrunIPs.push({"long":long, "lat":lat, "count":1})
-        }
+        StartGeo("all", GEO_ALL_POLL_MS, "Gathering job locations for all active projects (this may take a while)...");
+        globe.setAutoRotate(true);
     }
+    PollProjectGeo();
+}
 
-    var denom=1.
-    for(var k=0;k<countedrunIPs.length;k++)
-    { 
-        denom+=countedrunIPs[k].count;
-    }
-    console.log("run: ")
-    console.log(countedrunIPs)
-    
-    for(var i=0;i<countedrunIPs.length;i++)
+function ShowEverythingGeo()
+{
+    InitGlobe();
+    if(!globe)
+        return;
+    if(projGeo.projID !== "everything")
     {
-        toRet=[]
+        StartGeo("everything", GEO_EVERYTHING_POLL_MS, "Loading the all-projects snapshot...");
+        globe.setAutoRotate(true);
+    }
+    PollProjectGeo();
+}
 
-        toRet.push(countedrunIPs[i].lat)
-        toRet.push(countedrunIPs[i].long)
-        toRet.push(2*countedrunIPs[i].count/denom)
-       
-        if(toRet.length ==3)
+function StartGeo(projID, pollMs, message)
+{
+    projGeo.projID = projID;
+    projGeo.req++;
+    projGeo.inflight = false;
+    projGeo.failures = 0;
+    projGeo.holdUntil = 0;
+    projGeo.origin = null;
+    projGeo.originKey = null;
+    projGeo.sites = {};
+    projGeo.routes = {};
+    globe.clearOverlay();
+    globe.setPointsVisible(false);
+    SetGeoLegend(null, message);
+    if(projGeo.timer)
+        clearInterval(projGeo.timer);
+    projGeo.timer = setInterval(function(){ if(PollAllowed()) PollProjectGeo(); }, pollMs);
+}
+
+function PollProjectGeo()
+{
+    if(projGeo.projID === -1 || projGeo.inflight || Date.now() < projGeo.holdUntil)
+        return;
+    var projID = projGeo.projID;
+    var isAll = projID === "all" || projID === "everything";
+    var name = projID === "everything" ? "all projects" : isAll ? "all active projects" : "project " + projID;
+    var reqID = ++projGeo.req;
+    projGeo.inflight = true;
+    $.ajax({ url: "./php/projectGeo.php", data: {projID: projID}, dataType: "json", timeout: isAll ? 180000 : 30000 })
+        .done(function(data){
+            if(reqID !== projGeo.req)
+                return;
+            if(data && data.lookup && data.lookup.error)
+                console.log("projectGeo lookup:", data.lookup);
+            if(!data || data.error)
+                GeoBackoff(data ? data.retry_after : 0);
+            else
+                projGeo.failures = 0;
+            if(data && !data.error && isAll && data.mode === "all")
+                RenderAllGeo(data);
+            else if(data && !data.error && !isAll && data.origin)
+                RenderProjectGeo(data);
+            else if(!projGeo.origin && projGeo.originKey === null)
+                SetGeoLegend(null, "Could not locate jobs for " + name + ".");
+        })
+        .fail(function(xhr){
+            if(reqID !== projGeo.req)
+                return;
+            // 401/403/429 here usually means the proxy has already blocked this client for a while
+            GeoBackoff(xhr && (xhr.status == 401 || xhr.status == 403 || xhr.status == 429) ? 60 : 0);
+            if(!projGeo.origin && projGeo.originKey === null)
+                SetGeoLegend(null, "Could not load job locations for " + name + ".");
+        })
+        .always(function(){
+            if(reqID === projGeo.req)
+                projGeo.inflight = false;
+        });
+}
+
+function ClearProjectGeo()
+{
+    projGeo.projID = -1;
+    projGeo.req++;
+    projGeo.inflight = false;
+    projGeo.origin = null;
+    projGeo.originKey = null;
+    projGeo.sites = {};
+    projGeo.routes = {};
+    if(projGeo.timer)
+    {
+        clearInterval(projGeo.timer);
+        projGeo.timer = null;
+    }
+    if(globe)
+    {
+        globe.clearOverlay();
+        globe.setPointsVisible(true);
+        globe.setAutoRotate(true);
+    }
+    $("#globeLegend").remove();
+}
+
+// job-weighted midpoint of the submit location and the run sites, so the streamers are in view
+function GeoFocusPoint(origin, sites)
+{
+    var d2r = Math.PI / 180;
+    function vec(lat, lon, w) { return [w*Math.cos(lat*d2r)*Math.cos(lon*d2r), w*Math.cos(lat*d2r)*Math.sin(lon*d2r), w*Math.sin(lat*d2r)]; }
+    var total = 0;
+    for(var i=0;i<sites.length;i++) total += sites[i].jobs;
+    var v = vec(origin.lat, origin.lon, 1);
+    for(var i=0;i<sites.length;i++)
+    {
+        var s = vec(sites[i].lat, sites[i].lon, sites[i].jobs / total);
+        v[0] += s[0]; v[1] += s[1]; v[2] += s[2];
+    }
+    if(Math.sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]) < 0.2)
+        return origin;
+    return { lat: Math.atan2(v[2], Math.sqrt(v[0]*v[0] + v[1]*v[1])) / d2r, lon: Math.atan2(v[1], v[0]) / d2r };
+}
+
+function RenderProjectGeo(data)
+{
+    var o = data.origin;
+    var sites = data.sites || [];
+    var originChanged = !projGeo.origin || projGeo.origin.lat != o.lat || projGeo.origin.lon != o.lon;
+    if(originChanged)
+    {
+        // e.g. submit IP lookup finished after a default origin was shown: replay from the real origin
+        globe.clearOverlay();
+        projGeo.sites = {};
+        projGeo.origin = { lat: o.lat, lon: o.lon };
+        globe.pulseAt(o.lat, o.lon, o["default"] ? GEO_DEFAULT_ORIGIN_COLOR : GEO_SUBMIT_COLOR);
+        var f = GeoFocusPoint(projGeo.origin, sites);
+        globe.focusOn(f.lat, f.lon);
+    }
+
+    var maxJobs = 1;
+    for(var i=0;i<sites.length;i++)
+    {
+        maxJobs = Math.max(maxJobs, sites[i].jobs);
+    }
+
+    var step = sites.length ? Math.min(150, 3000 / sites.length) : 0;
+    var launched = 0;
+    var seen = {};
+    for(var i=0;i<sites.length;i++)
+    {
+        var s = sites[i];
+        var id = s.lat.toFixed(1) + "," + s.lon.toFixed(1);
+        if(seen[id])
+            continue;
+        seen[id] = true;
+        var state = { lat: s.lat, lon: s.lon, h: 8 + 100 * Math.sqrt(s.jobs / maxJobs), hex: GEO_COLORS[GeoSiteState(s)] };
+        state.color = new THREE.Color(state.hex);
+        state.segments = GeoBarSegments(s, state.h);
+
+        var prev = projGeo.sites[id];
+        if(prev)
         {
-        rglobe.addData( toRet, {format: 'magnitude', name: "runDATA"} );
-        rglobe.createPoints();
-        // Begin animation
-        rglobe.animate();
+            state.arc = prev.arc;
+            projGeo.sites[id] = state;
+            if(state.arc && prev.hex !== state.hex)
+                state.arc.setColor(state.hex);
+            GeoSetPackets(state.arc, state);
+            if(globe.hasBar(id))
+                globe.setBar(id, s.lat, s.lon, state.h, state.color, state.segments);
+            continue;
+        }
+        projGeo.sites[id] = state;
+        (function(id){
+            state.arc = globe.launch(projGeo.origin, s, 600 + step * launched++, state.hex, function(){
+                var cur = projGeo.sites[id];
+                if(cur)
+                        globe.setBar(id, cur.lat, cur.lon, cur.h, cur.color, cur.segments);
+            });
+                    GeoSetPackets(state.arc, state);
+        })(id);
+    }
+    for(var id in projGeo.sites)
+    {
+        if(!seen[id])
+        {
+            if(projGeo.sites[id].arc)
+                projGeo.sites[id].arc.stop();
+            delete projGeo.sites[id];
+            globe.removeBar(id);
         }
     }
+    SetGeoLegend(data, null);
+}
+
+function GeoLandBar(id)
+{
+    var s = projGeo.sites[id];
+    if(s)
+        globe.setBar(id, s.lat, s.lon, s.h, s.color, s.segments);
+}
+
+function RenderAllGeo(data)
+{
+    var origins = data.origins || [], sites = data.sites || [], routes = data.routes || [];
+    var originKey = origins.map(function(o){ return o.cell + (o["default"] ? "d" : ""); }).sort().join(";");
+    if(projGeo.originKey !== originKey)
+    {
+        // new project or newly resolved submit IP: replay everything
+        globe.clearOverlay();
+        projGeo.sites = {};
+        projGeo.routes = {};
+        projGeo.originKey = originKey;
+        for(var i=0;i<origins.length;i++)
+            globe.pulseAt(origins[i].lat, origins[i].lon, origins[i]["default"] ? GEO_DEFAULT_ORIGIN_COLOR : GEO_SUBMIT_COLOR);
+    }
+
+    var maxJobs = 1;
+    for(var i=0;i<sites.length;i++)
+        maxJobs = Math.max(maxJobs, sites[i].jobs);
+    var newSites = {};
+    for(var i=0;i<sites.length;i++)
+    {
+        var s = sites[i];
+        var hex = GEO_COLORS[GeoSiteState(s)];
+        newSites[s.cell] = { lat: s.lat, lon: s.lon, h: 8 + 100 * Math.sqrt(s.jobs / maxJobs), hex: hex, color: new THREE.Color(hex) };
+        newSites[s.cell].segments = GeoBarSegments(s, newSites[s.cell].h);
+    }
+    for(var id in projGeo.sites)
+        if(!newSites[id])
+            globe.removeBar(id);
+    projGeo.sites = newSites;
+    for(var id in newSites)
+        if(globe.hasBar(id))
+            GeoLandBar(id);
+
+    var seen = {};
+    for(var i=0;i<routes.length;i++)
+        seen[routes[i].origin + ">" + routes[i].site] = true;
+    var arcs = 0;
+    for(var id in projGeo.routes)
+    {
+        if(!seen[id])
+        {
+            if(projGeo.routes[id].arc)
+                projGeo.routes[id].arc.stop();
+            delete projGeo.routes[id];
+        }
+        else if(projGeo.routes[id].arc)
+            arcs++;
+    }
+
+    var step = routes.length ? Math.min(150, 4000 / Math.min(routes.length, GEO_ALL_MAX_STREAMERS)) : 0;
+    var launched = 0;
+    for(var i=0;i<routes.length;i++)
+    {
+        var r = routes[i];
+        var id = r.origin + ">" + r.site;
+        var hex = GEO_COLORS[GeoSiteState(r)];
+        var prev = projGeo.routes[id];
+        if(prev)
+        {
+            if(prev.arc && prev.hex !== hex)
+                prev.arc.setColor(hex);
+            prev.hex = hex;
+            continue;
+        }
+        if(arcs >= GEO_ALL_MAX_STREAMERS)
+        {
+            projGeo.routes[id] = { arc: null, hex: hex, site: r.site };
+            if(!globe.hasBar(r.site))
+                GeoLandBar(r.site);
+            continue;
+        }
+        arcs++;
+        (function(site){
+            projGeo.routes[id] = { hex: hex, site: site, arc: globe.launch(r.from, r.to, 600 + step * launched++, hex, function(){
+                if(!globe.hasBar(site))
+                    GeoLandBar(site);
+            }) };
+        })(r.site);
+    }
+    var routesPerSite = {};
+    for(var id in projGeo.routes)
+    {
+        var route = projGeo.routes[id];
+        if(route.arc && route.arc.hasPath !== false)
+            routesPerSite[route.site] = (routesPerSite[route.site] || 0) + 1;
+    }
+    for(var id in projGeo.routes)
+    {
+        var route = projGeo.routes[id];
+        if(route.arc)
+            GeoSetPackets(route.arc, projGeo.sites[route.site], routesPerSite[route.site]);
+    }
+    SetGeoLegend(data, null);
+}
+
+function SetGeoLegend(data, message)
+{
+    if(data)
+        projGeo.lastData = data;
+    var globe3d = document.getElementById("globe");
+    if(!globe3d)
+        return;
+    globe3d.style.position = "relative";
+    var legend = document.getElementById("globeLegend");
+    if(!legend)
+    {
+        legend = document.createElement("div");
+        legend.id = "globeLegend";
+        // the legend sits inside the globe container: keep its clicks from reaching the globe's drag handler,
+        // which would stop the auto-rotation
+        legend.addEventListener("mousedown", function(e){ e.stopPropagation(); }, false);
+        legend.style.cssText = "position:absolute;top:8px;left:8px;z-index:2;max-width:45%;padding:6px 10px;" +
+            "background:rgba(0,0,0,0.65);border:1px solid #444;border-radius:4px;color:#fff;font:12px/16px var(--dashboard-font);";
+        globe3d.appendChild(legend);
+    }
+    $(legend).empty();
+    function line(text, css)
+    {
+        var d = document.createElement("div");
+        d.textContent = text;
+        if(css) d.style.cssText = css;
+        legend.appendChild(d);
+    }
+
+    if(message)
+    {
+        line(message);
+    }
+    else
+    {
+        var sites = data.sites || [];
+        var located = 0, running = 0, succeeded = 0, failed = 0;
+        for(var i=0;i<sites.length;i++) { located += sites[i].jobs; running += sites[i].running; succeeded += sites[i].succeeded; failed += sites[i].failed; }
+
+        var toggle = document.createElement("span");
+        toggle.textContent = geoLegendCollapsed ? "[+]" : "[\u2212]";
+        toggle.title = geoLegendCollapsed ? "Expand" : "Minimize";
+        toggle.style.cssText = "float:right;margin-left:10px;cursor:pointer;color:#aaa";
+        toggle.onclick = function(){ geoLegendCollapsed = !geoLegendCollapsed; SetGeoLegend(projGeo.lastData, null); };
+        legend.appendChild(toggle);
+
+        var isAll = data.mode === "all";
+        var title = data.scope === "everything" ? "All projects (" + data.project_count + ")"
+            : isAll ? "All active projects (" + data.project_count + ")" : "Project " + data.projID;
+        line(title + ": " + located + " of " + data.total_jobs + " jobs located", "font-weight:bold");
+        if(geoLegendCollapsed)
+            return;
+        if(data.generated)
+            line("Snapshot from " + data.generated, "color:#aaa");
+        line(running + " running, " + succeeded + " succeeded, " + failed + " failed");
+
+        var key = document.createElement("div");
+        var keyItems = [["running", "running"], ["succeeded", "success"], ["failed", "failure"], ["mixed", "both"]];
+        for(var i=0;i<keyItems.length;i++)
+        {
+            var sw = document.createElement("span");
+            sw.textContent = "\u25A0 " + keyItems[i][1] + "  ";
+            sw.style.color = GeoHex(GEO_COLORS[keyItems[i][0]]);
+            key.appendChild(sw);
+        }
+        legend.appendChild(key);
+
+        if(isAll)
+        {
+            var origins = data.origins || [], defProj = 0;
+            for(var i=0;i<origins.length;i++) defProj += origins[i].default_projects;
+            line("Pulses: " + origins.length + " submit location" + (origins.length == 1 ? "" : "s"), "color:" + GeoHex(GEO_SUBMIT_COLOR));
+            if(defProj)
+                line(defProj + " project" + (defProj == 1 ? "" : "s") + " without a locatable submit IP shown at Jefferson Lab", "color:" + GeoHex(GEO_DEFAULT_ORIGIN_COLOR));
+        }
+        else
+        {
+            var o = data.origin;
+            var originText = {
+                "ok": "Pulse: submit location",
+                "null": "Submit IP not recorded; pulse at " + o.label,
+                "internal": "Submit IP is internal; pulse at " + o.label,
+                "unresolved": "Submit IP could not be geolocated; pulse at " + o.label,
+                "pending": "Submit location lookup pending; pulse at " + o.label
+            }[o.ip_status] || ("Pulse at " + o.label);
+            line(originText, "color:" + GeoHex(o["default"] ? GEO_DEFAULT_ORIGIN_COLOR : GEO_SUBMIT_COLOR));
+        }
+
+        if(sites.length == 0)
+            line("No job run locations available yet.", "color:#aaa");
+        for(var i=0;i<Math.min(6, sites.length);i++)
+        {
+            var s = sites[i], counts = [];
+            if(s.running) counts.push(s.running + " running");
+            if(s.succeeded) counts.push(s.succeeded + " ok");
+            if(s.failed) counts.push(s.failed + " failed");
+            line((s.label || (s.lat.toFixed(1) + ", " + s.lon.toFixed(1))) + ": " + s.jobs + " jobs" + (counts.length ? " (" + counts.join(", ") + ")" : ""),
+                "color:" + GeoHex(GEO_COLORS[GeoSiteState(s)]));
+        }
+        if(sites.length > 6)
+            line("+ " + (sites.length - 6) + " more sites", "color:#aaa");
+
+        var u = data.unlocated || {};
+        var names = { waiting: "not started", no_ip: "no IP recorded", internal: "internal IP", unresolved: "unresolvable", pending: "lookup pending" };
+        var parts = [];
+        for(var k in names)
+            if(u[k] > 0) parts.push(u[k] + " " + names[k]);
+        if(parts.length)
+            line("Not shown: " + parts.join(", "), "color:#aaa");
+    }
+
+    var back = document.createElement("a");
+    back.href = "#";
+    var fromProject = typeof projGeo.projID === "number" && projGeo.projID >= 0;
+    back.textContent = fromProject ? "Show all active projects" : "Show all submissions";
+    back.style.cssText = "color:#66ccff;display:inline-block;margin-top:4px";
+    back.onclick = function(e){ e.preventDefault(); if(fromProject) ShowAllGeo(); else ClearProjectGeo(); };
+    legend.appendChild(back);
+}
+
+function getTimestampFromDate(date_str)
+{
+    var s = date_str;
+    var a = s.split(/[^0-9]/);
     
-
+    var d=new Date (a[0],a[1]-1,a[2],a[3],a[4],a[5] );
+    return d.getTime()
 }
 
-function startFocusOut(){
-  $(document).on("click",function(){
-  $("#cntnr").hide();        
-  $(document).off("click");
-  });
-}
-function QueryDatabase()
+function GetHeartbeats()
   {
-    $('#AttemptsTable').empty();
-    $('#JobsTable').empty();
-      
+    
         if (window.XMLHttpRequest) {
             // code for IE7+, Firefox, Chrome, Opera, Safari
             xmlhttp = new XMLHttpRequest();
@@ -464,48 +1696,182 @@ function QueryDatabase()
             xmlhttp = new ActiveXObject("Microsoft.XMLHTTP");
         }
         xmlhttp.onreadystatechange = function() {
+            if (this.readyState == 4)
+                NotePollStatus(this);
             if (this.readyState == 4 && this.status == 200) {
-                var result_to_use;
-                
+                //console.log(this.responseText)
                 if(this.responseText != "")
                 {
-                result=JSON.parse(this.responseText);
-                //return_code=result[0]["return_code"];
-                //if(return_code=="coh328nm9d9odhu5tgio48i")
-                //    foreman=true;
-                //result.shift();
-                console.log(result)
-                result_to_use=result;
-
-                subIPs=[]
-                for(var i=0;i<result.length;i++)
-                {
-                    if(result[i]["UIp"])
-                    {
-			            subIPs.push(result[i]["UIp"]);
-                        //IPMapper.addIPMarker(result[i]["UIp"]);
-                    }
-                }
-                //console.log("QUERY IPS")
-                //console.log(subIPs)
-                //IPMapper.addIPArray(iplist);
-                //console.log(result)
-                
-                StoreResult(result_to_use,"Project");
-                DecodeGeos();
-                
-
+                    //console.log(this.responseText)
+                    hist_table=JSON.parse(this.responseText);
+                    RenderHeartbeats(hist_table);
                 }
                 
             }
         };
         
          
-
-        console.log("./php/MakeTables.php?Table=Project");
-        xmlhttp.open("GET","./php/MakeTables.php?Table=Project",true);
+        
+        xmlhttp.open("GET","./php/mchb.php",true);
         xmlhttp.send();
   }
+// stale: seconds without a new run before the service counts as silent; maxRun: a run longer than this looks stuck
+var HB_SERVICES = [
+    {key: "MCOverlord", id: "hb-overlord", stale: 300, maxRun: 1800},
+    {key: "MCDrone", id: "hb-drone", stale: 300, maxRun: 900},
+    {key: "MCSubmitter", id: "hb-submitter", stale: 900, maxRun: 86400}
+];
+function FmtAgo(sec)
+{
+    if(sec < 90) return sec + "s";
+    if(sec < 5400) return Math.round(sec / 60) + "m";
+    if(sec < 172800) return Math.round(sec / 3600) + "h";
+    return Math.round(sec / 86400) + "d";
+}
+function RenderHeartbeats(data)
+{
+    if(!data.hb)
+        return;
+    HB_SERVICES.forEach(function(s){
+        var card = document.getElementById(s.id);
+        var runs = data.hb[s.key] || [];
+        var state, text, sub = "";
+        if(runs.length === 0)
+        {
+            state = "bad"; text = "no heartbeats";
+        }
+        else
+        {
+            var last = runs[0];
+            if(last.status === "Running" && last.age > s.maxRun)
+            {
+                state = "warn"; text = "running " + FmtAgo(last.age);
+                sub = "stuck? expected < " + FmtAgo(s.maxRun);
+            }
+            else if(last.status === "Running")
+            {
+                state = "good live"; text = "running";
+                sub = "started " + FmtAgo(last.age) + " ago";
+            }
+            else if(last.age > s.stale)
+            {
+                state = "bad"; text = "silent " + FmtAgo(last.age);
+                sub = "last run " + last.status.toLowerCase();
+            }
+            else if(last.status === "Fail")
+            {
+                state = "bad"; text = "last run failed";
+                sub = FmtAgo(last.age) + " ago";
+            }
+            else
+            {
+                state = "good"; text = "ok";
+                sub = FmtAgo(last.age) + " ago \u00b7 took " + FmtAgo(last.dur);
+            }
+        }
+        card.className = "hb-card " + state;
+        card.querySelector(".hb-state").textContent = text;
+        card.querySelector(".hb-sub").textContent = sub;
+        card.title = sub;
+    });
+    RenderLibrarianHeartbeat(data.librarian);
+}
+// cron restarts a dead librarian within a minute; it beats every 5-15 s
+var LIBRARIAN_STALE = 120, LIBRARIAN_QUEUE_WAIT = 90;
+function RenderLibrarianHeartbeat(lib)
+{
+    var card = document.getElementById("hb-librarian"), state, text, sub;
+    if(!lib)
+    {
+        state = "bad"; text = "no heartbeats"; sub = "";
+    }
+    else
+    {
+        var queued = lib.queued ? lib.queued + " queued" : "";
+        var withQueued = function(s){ return queued ? queued + " \u00b7 " + s : s; };
+        if(lib.beat > LIBRARIAN_STALE)
+        {
+            state = "bad"; text = (lib.status === "Stopped" ? "stopped " : "silent ") + FmtAgo(lib.beat);
+            sub = queued;
+        }
+        else if(lib.status === "Stopped")
+        {
+            state = "warn"; text = "restarting"; sub = queued;
+        }
+        else if(lib.busy > 0)
+        {
+            state = "good live"; text = "working " + lib.busy;
+            sub = withQueued("beat " + FmtAgo(lib.beat) + " ago");
+        }
+        else if(lib.queued && lib.oldestQueued > LIBRARIAN_QUEUE_WAIT)
+        {
+            // idle while requests wait: they target a host whose librarian is not running
+            state = "warn"; text = lib.queued + " waiting";
+            sub = "oldest " + FmtAgo(lib.oldestQueued);
+        }
+        else
+        {
+            state = "good"; text = "idle";
+            sub = withQueued("up " + FmtAgo(lib.up));
+        }
+    }
+    card.className = "hb-card " + state;
+    card.querySelector(".hb-state").textContent = text;
+    card.querySelector(".hb-sub").textContent = sub;
+    card.title = sub;
+}
+
+
+function checkForeman()
+{
+    $.getJSON("./php/isForeman.php", {profile: 1}).done(function(profile){
+        if(profile === 0 || profile === 1)
+        {
+            foreman = profile;
+            return;
+        }
+        if(!profile || (profile.foreman !== 0 && profile.foreman !== 1))
+            return;
+        foreman = profile.foreman;
+        canLogs = profile.logs === 1;
+        canAnalyze = profile.analyze === 1;
+        InitLogReqs();
+        if(typeof profile.font === "string" && profile.font.trim())
+        {
+            function refreshFont()
+            {
+                if(lastHealth) RenderHealth(lastHealth);
+                if(document.fonts)
+                    document.fonts.ready.then(function(){ if(lastHealth) RenderHealth(lastHealth); });
+            }
+            var stylesheet = document.getElementById("userFontStylesheet");
+            if(typeof profile.webFont === "string" && profile.webFont.trim())
+            {
+                if(!stylesheet)
+                {
+                    stylesheet = document.createElement("link");
+                    stylesheet.id = "userFontStylesheet";
+                    stylesheet.rel = "stylesheet";
+                    document.head.appendChild(stylesheet);
+                }
+                stylesheet.onload = refreshFont;
+                var href = "https://fonts.googleapis.com/css2?family=" + encodeURIComponent(profile.webFont) + "&display=swap";
+                if(stylesheet.getAttribute("href") !== href)
+                    stylesheet.href = href;
+            }
+            else if(stylesheet)
+                stylesheet.parentNode.removeChild(stylesheet);
+            document.documentElement.style.setProperty("--dashboard-font", profile.font);
+            refreshFont();
+        }
+    });
+}
+
+function QueryDatabase()
+{
+    MakeProjectTable();
+    DecodeGeos();
+}
   function DecodeGeos()
   {
     
@@ -517,17 +1883,33 @@ function QueryDatabase()
             xmlhttp = new ActiveXObject("Microsoft.XMLHTTP");
         }
         xmlhttp.onreadystatechange = function() {
-            if (this.readyState == 4 && this.status == 200) {
-                var result_to_use;
-                //console.log(this.responseText)
-                if(this.responseText != "")
-                {
-                    ipTable=JSON.parse(this.responseText);
-                    console.log(ipTable)
-                    SetSceneGlobe();
-                    
+            if (this.readyState == 4) {
+                console.log("decodeGeo.php HTTP status:", this.status);
+                console.log("decodeGeo.php response:", this.responseText.substring(0,500));
+                if(this.status == 200) {
+                    if(this.responseText != "")
+                    {
+                        try {
+                            var parsed=JSON.parse(this.responseText);
+                            // handle both plain array and debug wrapper
+                            if(parsed && parsed.debug) {
+                                console.log("decodeGeo debug:", parsed.debug);
+                                ipTable = parsed.data || [];
+                            } else {
+                                ipTable = parsed;
+                            }
+                        } catch(e) {
+                            console.error("decodeGeo JSON parse error:", e);
+                            console.error("Raw response was:", this.responseText.substring(0,1000));
+                            ipTable=[];
+                        }
+                        console.log("ipTable:", ipTable)
+                        SetSceneGlobe();
+                    }
+                } else {
+                    console.error("decodeGeo.php failed with status "+this.status+": "+this.responseText.substring(0,500));
+                    SetSceneGlobe(); // still render globe without points
                 }
-                
             }
         };
         
@@ -537,147 +1919,447 @@ function QueryDatabase()
         xmlhttp.open("GET","./php/decodeGeo.php",true);
         xmlhttp.send();
   }
-  function QueryDatabaseRunIP(projID)
-  {
 
-      var qresult=[];
-        if (window.XMLHttpRequest) {
-            // code for IE7+, Firefox, Chrome, Opera, Safari
-            xmlhttp = new XMLHttpRequest();
-        } else {
-            // code for IE6, IE5
-            xmlhttp = new ActiveXObject("Microsoft.XMLHTTP");
-        }
-        xmlhttp.onreadystatechange = function() {
-            if (this.readyState == 4 && this.status == 200) {
-                var result_to_use;
-                //console.log(this.responseText)
-                if(this.responseText != "")
-                {
-                result=JSON.parse(this.responseText);
-                console.log(result)
-                //return_code=result[0]["return_code"];
-                //if(return_code=="coh328nm9d9odhu5tgio48i")
-                //    foreman=true;
-                //result.shift();
-
-                result_to_use=result;
-
-                runIPs=[]
-                for(var i=0;i<result.length;i++)
-                {
-                    if(result[i]["RunIP"])
-                    {
-			            runIPs.push(result[i]["RunIP"]);
-                        //IPMapper.addIPMarker(result[i]["UIp"]);
-                    }
-                }
-                //console.log("QUERY IPS")
-                //console.log(subIPs)
-                //IPMapper.addIPArray(iplist);
-                //console.log(result)
-                
-                //DecodeGeos();
-                SetRunGlobe();
-               
-
-                }
-                
-            }
-        };
-        
-         
-
-        console.log("./php/MakeTables.php?Table=RunMap&projID="+projID);
-        xmlhttp.open("GET","./php/MakeTables.php?Table=RunMap&projID="+projID,true);
-        xmlhttp.send();
-  }
-
-  function StoreResult(result,table)
-  {
-    //console.log("STORING");
-    if (result.length==0)
-        return;
-    //console.log(result);
-    //console.log(result.length);
-    //console.log("LOOPING")
-    var rows=[];
-    for(var i=0; i< result.data.length;i++)
-    {
-        console.log(result.data[i])
-        rows.push(result.data[i]);
-    }
-    console.log(rows)
-    qresult=rows.reverse();
-    
-    console.log(qresult)
-    console.log(table);
-    if(table=="Project")
-    {
-
-        MakeProjectTable(qresult);
-    }
-    else if( table == "Jobs")
-    {
-        MakeJobsTable(qresult);
-    }
-  }
-
-  function MakeProjectTable(resultArray)
-  {
-    $('#ProjTable').empty();
-      ProjDataSet=[];
-      ProjColumnDefs=[];
-
-    console.log(resultArray)
-      if(resultArray.length > 0)
-      {
-
-        for (var key in resultArray[0]) {
-            if( key == "Config_Stub" || key=="Submitter" || key =="Comments" || key=="Notified" || key=="UName" || key=="UIp" || key=="wc")
-                continue;
-
-
-            ProjColumnDefs.push({title: key});
-            }
-        
-            for (i = 0; i < resultArray.length; i++) {
-                
-                var dataRow=[];
-                for (var key in resultArray[i]) {
-
-                    if( key == "Config_Stub" || key=="Submitter" || key =="Comments" || key=="Notified" || key=="UName" || key=="UIp")
-                        continue;
-
-                    if ( key == "ReactionLines" && resultArray[i][key] )
-                    {
-                        
-                        dataRow.push((resultArray[i][key]).substring(0,12));
-                    }
-                    else
-                    {
-                    dataRow.push(resultArray[i][key]);
-                    }
-                }
-                
-                    ProjDataSet.push(dataRow);
-                }
-        
-               if ( $.fn.dataTable.isDataTable( '#ProjTable' ) ) {
-                ProjTable = $('#ProjTable').DataTable();
-                ProjTable.destroy();
-                $('#ProjTable').empty();
-                }
-                ProjTable=$('#ProjTable').DataTable({data: ProjDataSet , columns: ProjColumnDefs, "order":[[0,"desc"]]});
-                //$('#ProjTable').addClass('run-slideInLeft');
-                
-
-                $('#ProjTable').dataTable().on('click','td',function (e){DisplayJobs(e,this);DisplayAttempts(e,this)});
-                //ColorCells();
-   
-
-        }
+function EscHtml(s)
+{
+    return String(s).replace(/[&<>"']/g, function(c){
+        return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c];
+    });
 }
+// Project.Tested codes; the raw value is kept for sorting and searching
+var PROJ_STATUS = {
+    "1":   {cls: "st-ok",               desc: "Running"},
+    "-1":  {cls: "st-testfail",         desc: "Test failed"},
+    "0":   {cls: "st-testing",          desc: "Testing"},
+    "2":   {cls: "st-suspended",        desc: "Project Suspended"},
+    "3":   {cls: "st-unknown",          desc: "Cancelled"},
+    "20":  {cls: "st-bundlewait",       desc: "Waiting to bundle"},
+    "21":  {cls: "st-bundling",         desc: "Currently bundling"},
+    "22":  {cls: "st-bundlefail",       desc: "Bundling failed"},
+    "40":  {cls: "st-completewait",     desc: "Declared complete; Waiting to bundle"},
+    "41":  {cls: "st-completebundling", desc: "Declared complete; Bundling"},
+    "42":  {cls: "st-bundlefail",       desc: "Declared complete; Bundling failed"},
+    "4":   {cls: "st-complete",         desc: "Declared complete"},
+    "100": {cls: "st-cleared",          desc: "Finished bundling. Waiting to clear."},
+    "400": {cls: "st-cleared",          desc: "Finished bundling. Waiting to clear."}
+};
+var PROJ_CHIPS = [
+    {key: "all", label: "All", always: true},
+    {key: "active", label: "Active", cls: "st-testing", always: true},
+    {key: "running", label: "Running", cls: "st-ok", codes: ["1"]},
+    {key: "testing", label: "Testing", cls: "st-testing", codes: ["0"]},
+    {key: "testfail", label: "Test failed", cls: "st-testfail", codes: ["-1"], always: true},
+    {key: "suspended", label: "Suspended", cls: "st-suspended", codes: ["2"]},
+    {key: "cancelled", label: "Cancelled", cls: "st-unknown", codes: ["3"], always: true},
+    {key: "bundling", label: "Bundling", cls: "st-bundlewait", codes: ["20", "21", "40", "41"]},
+    {key: "bundlefail", label: "Bundle failed", cls: "st-bundlefail", codes: ["22", "42"], always: true},
+    {key: "complete", label: "Complete", cls: "st-complete", codes: ["4", "100", "400"], always: true},
+    {key: "other", label: "Other", cls: "st-unknown"}
+];
+var projChip = "all";
+function ProjStatus(tested)
+{
+    return PROJ_STATUS[String(tested)] || {cls: "st-unknown", desc: "Unknown status"};
+}
+function IsActiveProject(row) { return row.Notified === null || row.Notified === undefined || row.Notified === ""; }
+function ProjChipMatch(chip, row)
+{
+    if(chip.key === "all") return true;
+    if(chip.key === "active") return IsActiveProject(row);
+    if(chip.key === "other") return !PROJ_STATUS[String(row.Tested)];
+    return chip.codes.indexOf(String(row.Tested)) >= 0;
+}
+
+/* ---- Records search and filters ---- */
+var REC_FIELDS = {
+    gen: "Generator", generator: "Generator", bkg: "BKG", background: "BKG",
+    vs: "VersionSet", recon: "VersionSet", svs: "SimVersionSet", sim: "SimVersionSet", ana: "ANAVersionSet",
+    exp: "Exp", email: "Email", user: "Email", out: "OutputLocation", output: "OutputLocation",
+    rcdb: "RCDBQuery", rl: "ReactionLines", reaction: "ReactionLines"
+};
+var recFilter = {terms: [], exp: "", gen: "", bkg: "", vs: "", svs: "", from: "", to: "", mine: false};
+function BkgType(b)
+{
+    return b ? String(b).split(":")[0].replace(/\+NoTag$/, "") : "None";
+}
+// terms: words, "quoted phrases", field:value, -exclusions
+function ParseRecQuery(q)
+{
+    var terms = [], re = /(-)?(?:([A-Za-z]+):)?("([^"]*)"|(\S+))?/g, m;
+    while((m = re.exec(q)) !== null)
+    {
+        if(m[0] === "") { re.lastIndex++; continue; }
+        var val = m[4] !== undefined ? m[4] : (m[5] || "");
+        var key = m[2] ? m[2].toLowerCase() : "";
+        if(!val && !key)
+            continue;
+        terms.push({neg: !!m[1], key: key, val: val.toLowerCase()});
+    }
+    return terms;
+}
+function NumWithSuffix(s)
+{
+    var m = /^([\d.]+)\s*([kmb])?$/i.exec(s);
+    if(!m) return NaN;
+    return parseFloat(m[1]) * ({k: 1e3, m: 1e6, b: 1e9}[(m[2] || "").toLowerCase()] || 1);
+}
+function InRange(v, spec)
+{
+    var r = /^(\d+)\s*-\s*(\d+)$/.exec(spec);
+    return r ? (v >= parseInt(r[1]) && v <= parseInt(r[2])) : v === parseInt(spec);
+}
+function RecHaystack(row)
+{
+    if(row._hay === undefined)
+        row._hay = [row.ID, row.Email, row.Exp, row.Submit_Time, ProjStatus(row.Tested).desc, row.RunNumLow, row.RunNumHigh,
+                    row.NumEvents, row.Generator, row.BKG, row.VersionSet, row.SimVersionSet, row.ANAVersionSet,
+                    row.RCDBQuery, row.OutputLocation, row.ReactionLines].join(" ").toLowerCase();
+    return row._hay;
+}
+function RecTermMatch(t, row)
+{
+    var k = t.key, v = t.val;
+    if(k === "id")
+        return InRange(parseInt(row.ID), v);
+    if(k === "run")
+    {
+        var lo = parseInt(row.RunNumLow), hi = parseInt(row.RunNumHigh), r = /^(\d+)\s*-\s*(\d+)$/.exec(v);
+        var a = r ? parseInt(r[1]) : parseInt(v), b = r ? parseInt(r[2]) : parseInt(v);
+        return !isNaN(a) && lo <= b && hi >= a;
+    }
+    if(k === "events" || k === "evt")
+    {
+        var c = /^(>=|<=|>|<|=)?(.*)$/.exec(v), n = NumWithSuffix(c[2]), e = parseFloat(row.NumEvents);
+        if(isNaN(n)) return false;
+        var ops = {">": e > n, "<": e < n, ">=": e >= n, "<=": e <= n};
+        return c[1] && c[1] !== "=" ? ops[c[1]] : e === n;
+    }
+    if(k === "after" || k === "since")
+        return String(row.Submit_Time || "") >= v;
+    if(k === "before")
+        return String(row.Submit_Time || "") < v;
+    if(k === "status" || k === "st")
+    {
+        var chip = PROJ_CHIPS.filter(function(x){ return x.key === v; })[0];
+        return String(row.Tested) === v || (chip ? ProjChipMatch(chip, row) : ProjStatus(row.Tested).desc.toLowerCase().indexOf(v) >= 0);
+    }
+    if(k === "is")
+    {
+        if(v === "active") return IsActiveProject(row);
+        if(v === "mine") return String(row.Mine) === "1";
+        return false;
+    }
+    if(REC_FIELDS[k])
+        return String(row[REC_FIELDS[k]] === null || row[REC_FIELDS[k]] === undefined ? "" : row[REC_FIELDS[k]]).toLowerCase().indexOf(v) >= 0;
+    return RecHaystack(row).indexOf(k ? k + ":" + v : v) >= 0;
+}
+function RecMatch(row)
+{
+    var f = recFilter;
+    if(f.mine && String(row.Mine) !== "1") return false;
+    if(f.exp && String(row.Exp || "") !== f.exp) return false;
+    if(f.gen && String(row.Generator || "") !== f.gen) return false;
+    if(f.bkg && BkgType(row.BKG) !== f.bkg) return false;
+    if(f.vs && String(row.VersionSet || "") !== f.vs) return false;
+    if(f.svs && String(row.SimVersionSet || "") !== f.svs) return false;
+    var day = String(row.Submit_Time || "").slice(0, 10);
+    if(f.from && day < f.from) return false;
+    if(f.to && day > f.to) return false;
+    for(var i = 0; i < f.terms.length; i++)
+    {
+        var hit = RecTermMatch(f.terms[i], row);
+        if(f.terms[i].neg ? hit : !hit)
+            return false;
+    }
+    return true;
+}
+$.fn.dataTable.ext.search.push(function(settings, searchData, index, row){
+    if(settings.nTable.id !== "ProjTable")
+        return true;
+    if(!RecMatch(row))
+        return false;
+    return projChip === "all" || ProjChipMatch(PROJ_CHIPS.filter(function(c){ return c.key === projChip; })[0], row);
+});
+var REC_SELECTS = [["recExp", "exp", function(r){ return r.Exp; }], ["recGen", "gen", function(r){ return r.Generator; }],
+                   ["recBkg", "bkg", function(r){ return BkgType(r.BKG); }], ["recVs", "vs", function(r){ return r.VersionSet; }],
+                   ["recSvs", "svs", function(r){ return r.SimVersionSet; }]];
+function FillRecSelects()
+{
+    var rows = ProjTable.rows().data().toArray();
+    REC_SELECTS.forEach(function(s){
+        var sel = document.getElementById(s[0]), counts = {};
+        rows.forEach(function(r){ var v = s[2](r); if(v !== null && v !== undefined && v !== "") counts[v] = (counts[v] || 0) + 1; });
+        var keys = Object.keys(counts).sort(function(a, b){ return s[1] === "vs" || s[1] === "svs" ? b.localeCompare(a) : a.localeCompare(b); });
+        var keep = recFilter[s[1]];
+        while(sel.options.length > 1)
+            sel.remove(1);
+        if(keep && !counts[keep])
+            counts[keep] = 0, keys.unshift(keep);
+        keys.forEach(function(k){
+            var o = document.createElement("option");
+            o.value = k;
+            o.textContent = k + " (" + FmtNum(counts[k]) + ")";
+            sel.appendChild(o);
+        });
+        sel.value = keep;
+        sel.classList.toggle("on", !!keep);
+    });
+}
+function SyncRecControls()
+{
+    REC_SELECTS.forEach(function(s){ var el = document.getElementById(s[0]); el.value = recFilter[s[1]]; el.classList.toggle("on", !!recFilter[s[1]]); });
+    document.getElementById("recFrom").value = recFilter.from;
+    document.getElementById("recTo").value = recFilter.to;
+    document.getElementById("recFrom").classList.toggle("on", !!recFilter.from);
+    document.getElementById("recTo").classList.toggle("on", !!recFilter.to);
+    var mine = document.getElementById("recMine");
+    mine.classList.toggle("active", recFilter.mine);
+    mine.setAttribute("aria-pressed", recFilter.mine);
+}
+function WriteRecUrl()
+{
+    var p = new URLSearchParams(), q = document.getElementById("recQuery").value.trim();
+    if(q) p.set("q", q);
+    if(projChip !== "all") p.set("status", projChip);
+    REC_SELECTS.forEach(function(s){ if(recFilter[s[1]]) p.set(s[1], recFilter[s[1]]); });
+    if(recFilter.from) p.set("from", recFilter.from);
+    if(recFilter.to) p.set("to", recFilter.to);
+    if(recFilter.mine) p.set("mine", "1");
+    if(selected_Project > 0) p.set("project", selected_Project);
+    var qs = p.toString();
+    history.replaceState(null, "", location.pathname + (qs ? "?" + qs : ""));
+}
+function ReadRecUrl()
+{
+    var p = new URLSearchParams(location.search);
+    document.getElementById("recQuery").value = p.get("q") || "";
+    recFilter.terms = ParseRecQuery(p.get("q") || "");
+    REC_SELECTS.forEach(function(s){ recFilter[s[1]] = p.get(s[1]) || ""; });
+    recFilter.from = p.get("from") || "";
+    recFilter.to = p.get("to") || "";
+    recFilter.mine = p.get("mine") === "1";
+    var st = p.get("status");
+    projChip = PROJ_CHIPS.some(function(c){ return c.key === st; }) ? st : "all";
+    return parseInt(p.get("project")) || 0;
+}
+function ApplyRecFilters()
+{
+    SyncRecControls();
+    if(ProjTable)
+        ProjTable.draw();
+    WriteRecUrl();
+}
+function InitRecFilters()
+{
+    var t = null;
+    document.getElementById("recQuery").addEventListener("input", function(){
+        clearTimeout(t);
+        var el = this;
+        t = setTimeout(function(){ recFilter.terms = ParseRecQuery(el.value); ApplyRecFilters(); }, 200);
+    });
+    REC_SELECTS.forEach(function(s){
+        document.getElementById(s[0]).addEventListener("change", function(){ recFilter[s[1]] = this.value; ApplyRecFilters(); });
+    });
+    ["recFrom", "recTo"].forEach(function(id){
+        document.getElementById(id).addEventListener("change", function(){ recFilter[id === "recFrom" ? "from" : "to"] = this.value; ApplyRecFilters(); });
+    });
+    document.getElementById("recMine").addEventListener("click", function(){ recFilter.mine = !recFilter.mine; ApplyRecFilters(); });
+    document.getElementById("recClear").addEventListener("click", function(){
+        document.getElementById("recQuery").value = "";
+        recFilter = {terms: [], exp: "", gen: "", bkg: "", vs: "", svs: "", from: "", to: "", mine: false};
+        projChip = "all";
+        ApplyRecFilters();
+    });
+    document.getElementById("recShare").addEventListener("click", function(){
+        var b = this;
+        WriteRecUrl();
+        if(navigator.clipboard && window.isSecureContext)
+            navigator.clipboard.writeText(location.href).then(function(){ b.textContent = "Copied"; setTimeout(function(){ b.textContent = "Copy link"; }, 1500); });
+        else
+            prompt("Link to this view", location.href);
+    });
+    document.getElementById("recHelpBtn").addEventListener("click", function(){
+        var h = document.getElementById("recHelp");
+        h.hidden = !h.hidden;
+        this.setAttribute("aria-expanded", !h.hidden);
+    });
+    document.getElementById("attActiveOnly").addEventListener("click", function(){
+        attActiveOnly = !attActiveOnly;
+        this.classList.toggle("active", attActiveOnly);
+        this.setAttribute("aria-pressed", attActiveOnly);
+        attCountsAt = 0; // the status counts change with the scope
+        if(AttemptsTable)
+            AttemptsTable.ajax.reload();
+    });
+}
+// chips without "always" are hidden while their count is zero
+function RenderChips(box, chips, counts, active, swatchClass, onPick)
+{
+    if(!box.children.length)
+        chips.forEach(function(chip){
+            var b = document.createElement("button");
+            b.type = "button";
+            if(chip.cls)
+            {
+                var sw = document.createElement("span");
+                sw.className = swatchClass + " " + chip.cls;
+                b.appendChild(sw);
+            }
+            b.appendChild(document.createTextNode(chip.label));
+            var count = document.createElement("span");
+            count.className = "chip-n";
+            b.appendChild(count);
+            b.onclick = function(){ onPick(chip.key); };
+            box.appendChild(b);
+        });
+    chips.forEach(function(chip, i){
+        var b = box.children[i], n = counts[chip.key] || 0;
+        b.className = "chip" + (active === chip.key ? " active" : "") + (n === 0 ? " empty" : "");
+        b.setAttribute("aria-pressed", active === chip.key);
+        b.style.display = n === 0 && !chip.always && active !== chip.key ? "none" : "";
+        b.lastChild.textContent = FmtNum(n);
+    });
+}
+function RenderProjChips()
+{
+    if(!ProjTable)
+        return;
+    var all = ProjTable.rows().data().toArray();
+    // chip counts reflect the search and filters, not the chip itself
+    var rows = all.filter(RecMatch);
+    var shown = ProjTable.rows({search: "applied"}).count();
+    document.getElementById("projCount").textContent = (shown === all.length ? FmtNum(all.length) : FmtNum(shown) + " of " + FmtNum(all.length)) + " projects";
+    var counts = {};
+    PROJ_CHIPS.forEach(function(chip){
+        counts[chip.key] = rows.filter(function(r){ return ProjChipMatch(chip, r); }).length;
+    });
+    RenderChips(document.getElementById("projChips"), PROJ_CHIPS, counts, projChip, "st-box sm", function(k){
+        projChip = k;
+        ProjTable.draw();
+        WriteRecUrl();
+    });
+}
+function RenderDate(data, type)
+{
+    if(type !== "display" || !data)
+        return data;
+    return '<span title="' + EscHtml(data) + '">' + EscHtml(String(data).slice(0, 10)) + '</span>';
+}
+function RenderRuns(data, type, row)
+{
+    if(type !== "display")
+        return parseInt(data);
+    return row.RunNumHigh && String(row.RunNumHigh) !== String(data) ? EscHtml(data) + "\u2013" + EscHtml(row.RunNumHigh) : EscHtml(data);
+}
+function RenderProjStatus(data, type)
+{
+    var st = ProjStatus(data);
+    if(type === "filter")
+        return data + " " + st.desc;
+    if(type !== "display")
+        return data;
+    var tip = EscHtml(st.desc + " (status " + data + ")");
+    return '<span class="st-box ' + st.cls + '" title="' + tip + '" aria-label="' + tip + '">' +
+        (PROJ_STATUS[String(data)] ? "" : EscHtml(data)) + '</span>';
+}
+function RenderTrunc(data, type)
+{
+    if(type !== "display" || data === null || data === undefined)
+        return data;
+    var s = EscHtml(data);
+    return '<span class="trunc" title="' + s + '">' + s + '</span>';
+}
+function RenderCount(data, type)
+{
+    return type === "display" && data !== null && data !== undefined && data !== "" ? FmtNum(data) : data;
+}
+
+function MakeProjectTable()
+{
+    if(ProjTable)
+        return;
+    var openProject = ReadRecUrl();
+    SyncRecControls();
+    InitRecFilters();
+    ProjTable = $('#ProjTable').on('draw.dt', RenderProjChips).on('xhr.dt', function(e, settings, json, xhr){
+        MakeProjectTable_lock = true;
+        // returning true stops DataTables' error alert; NotePollStatus already backs off
+        if(json === null && xhr && IsPushback(xhr.status))
+            return true;
+    }).DataTable({
+        order: [[0, "desc"]],
+        pageLength: 25,
+        deferRender: true,
+        autoWidth: false,
+        dom: '<"dt-top"l><"dt-scroll"t><"dt-bottom"ip>',
+        language: {emptyTable: "No projects", zeroRecords: "No matching projects", loadingRecords: "Loading all projects\u2026"},
+        ajax: "./php/records.php",
+        columns: [
+            { title: "ID", data: "ID", className: "num" },
+            { title: "Status", data: "Tested", className: "col-status", render: RenderProjStatus },
+            { title: "Submitted", data: "Submit_Time", render: RenderDate },
+            { title: "Email", data: "Email", className: "col-trunc", render: RenderTrunc },
+            { title: "Exp", data: "Exp" },
+            { title: "Runs", data: "RunNumLow", className: "num", render: RenderRuns },
+            { title: "Num Events", data: "NumEvents", className: "num", render: RenderCount },
+            { title: "Generator", data: "Generator", className: "col-trunc", render: RenderTrunc },
+            { title: "BKG", data: "BKG", className: "col-trunc", render: RenderTrunc },
+            { title: "Recon Version Set", data: "VersionSet", className: "col-trunc", render: RenderTrunc },
+            { title: "Sim Version Set", data: "SimVersionSet", className: "col-trunc", render: RenderTrunc },
+            // hidden columns are shown in the details pane's info popout
+            { title: "ANA Version Set", data: "ANAVersionSet", visible: false },
+            { title: "RCDB Query", data: "RCDBQuery", visible: false },
+            { title: "Output", data: "OutputLocation", visible: false },
+            { title: "Completed", data: "Completed_Time", visible: false },
+            { title: "", data: null, orderable: false, searchable: false, className: "col-actions",
+              render: function(){ return '<button type="button" class="row-menu-btn" title="Project actions" aria-label="Project actions">\u22EF</button>'; } }
+        ],
+        rowCallback: function(row, data){
+            $(row).toggleClass("is-selected", parseInt(data.ID) === selected_Project);
+        },
+        initComplete: function(){
+            setTimeout(function(){ $('#ProjTable').removeClass("intro"); }, 1500);
+            FillRecSelects();
+            if(openProject)
+            {
+                var data = ProjTable.rows().data().toArray().filter(function(r){ return parseInt(r.ID) === openProject; })[0];
+                if(data)
+                    DisplayAttempts(data, null);
+            }
+        }
+    });
+    ProjTable.on('xhr.dt', function(){ setTimeout(FillRecSelects, 0); });
+
+    $('#ProjTable tbody').on('click', 'tr', function(e){
+        // macOS Ctrl-click is a right-click, and a finished long press is not a tap
+        if(e.ctrlKey || e.button > 0 || longPress.fired)
+        {
+            longPress.fired = false;
+            return;
+        }
+        var data = ProjTable.row(this).data();
+        if(!data)
+            return;
+        var btn = $(e.target).closest('.row-menu-btn')[0];
+        if(btn)
+        {
+            var r = btn.getBoundingClientRect();
+            OpenProjectMenu(data.ID, r.left, r.bottom + 2);
+            return;
+        }
+        DisplayAttempts(data, this);
+    });
+
+    // history changes slowly; refresh every 5 minutes
+    setInterval(function(){
+        if(!MakeProjectTable_lock || !PollAllowed())
+            return;
+        MakeProjectTable_lock = false;
+        ProjTable.ajax.reload(null, false);
+    }, 300000);
+}
+
+
 
 function MakeJobsTablenew(projID)
   {
@@ -726,85 +2408,267 @@ function MakeJobsTablenew(projID)
         { title: "IsActive" , data: "IsActive" }
       ]
   } );
-  setInterval( function () {
-    jobsTable.ajax.reload(null, false);  // The second param, false, ensures that if the user is on a page, it doesn't go back to page 1 upon reload
-  }, 30000 );
-}
-
-function MakeAttemptsTable(resultArray,projID)
+  if(JobsInterval != null)
   {
-    
-      AttemptsDataSet=[];
-      AttemptsColumnDefs=[];
-
-    if(!document.getElementById("AttemptsTable"))
-      {
-          /*<div class="container" id="JobsContainer" >
-        
-        <font size="32" color="white">Jobs</font>*/
-    
-          var attTableCont=document.createElement("DIV")
-          var attTable=document.createElement("table")
-        
-          attTableCont.className="container table";
-          attTableCont.id="AttemptsContainer";
-
-           attTable.id="AttemptsTable";
-           attTable.className="dataTable addtable"
-           var textnode=document.createTextNode("Attempts");
-           textnode.className="table-header"
-           var header=document.createElement("h1");
-           attTableCont.appendChild(document.createElement("hr"))
-           header.append(textnode)
-           attTableCont.appendChild(header);
-           attTableCont.appendChild(document.createElement("br"));
-           
-           attTableCont.appendChild( attTable);
-          document.getElementById("tableBlock").appendChild( attTableCont);
-      }
-
-    else
-     if ( $.fn.dataTable.isDataTable( '#AttemptsTable' ) ) {
-                AttemptsTable = $('#AttemptsTable').DataTable();
-                AttemptsTable.destroy();
-                $('#AttemptsTable').empty();
-                }
-
-      if(resultArray.length > 0)
-      {
-
-        for (var key in resultArray[0]) {
-            if( key == "Size_In" || key=="Size_Out" || key=="ThreadsRequested" || key =="RAMRequested")
-                continue;
-
-            AttemptsColumnDefs.push({title: key});
-            }
-        
-            for (i = 0; i < resultArray.length; i++) {
-                
-                var dataRow=[];
-                for (var key in resultArray[i]) {
-                    if( key == "Size_In" || key=="Size_Out" || key=="ThreadsRequested" || key =="RAMRequested")
-                         continue;
-    
-                    dataRow.push(resultArray[i][key]);
-                }
-                AttemptsDataSet.push(dataRow);
-            }
-        
-               if ( $.fn.dataTable.isDataTable( '#AttemptsTable' ) ) {
-                AttemptsTable = $('#AttemptsTable').DataTable();
-                AttemptsTable.destroy();
-                $('#AttemptsTable').empty();
-                }
-                AttemptsTable=$('#AttemptsTable').DataTable({data: AttemptsDataSet , columns: AttemptsColumnDefs});
-                //$('#JobsTable').dataTable().on('click','td',function (e){DisplayAttempts(e,this)});
-   
-                
-        }
-        QueryDatabaseRunIP(projID);
-    
+      clearInterval(JobsInterval)
+  }
+  JobsInterval=setInterval( function () {
+    jobsTable.ajax.reload(null, false);  // The second param, false, ensures that if the user is on a page, it doesn't go back to page 1 upon reload
+  }, 5000 );
 }
+// HTCondor JobStatus codes; 4 (and legacy 44/succeeded) splits on ExitCode; groups match php/attemptsPage.php
+var CONDOR_STATUS = {"1": ["Idle", "att-idle", "idle"], "2": ["Running", "att-running", "running"], "3": ["Removed", "att-removed", "removed"],
+    "5": ["Held", "att-held", "held"], "6": ["Transferring", "att-transfer", "transferring"], "7": ["Suspended", "att-suspended", "suspended"]};
+function AttemptStatus(status, exitCode)
+{
+    var s = String(status);
+    if(s === "4" || s === "44" || s === "succeeded")
+    {
+        var code = parseInt(exitCode);
+        if(code > 0) return {label: "Failed", cls: "att-failed", group: "failed"};
+        return code === 0 ? {label: "Completed", cls: "att-ok", group: "completed"} : {label: "Completed", cls: "att-done", group: "completed"};
+    }
+    if(s === "problem") return {label: "Problem", cls: "att-failed", group: "failed"};
+    if(status === null || status === undefined) return {label: "\u2013", cls: "att-unknown", group: "other"};
+    var c = CONDOR_STATUS[s];
+    return c ? {label: c[0], cls: c[1], group: c[2]} : {label: s, cls: "att-unknown", group: "other"};
+}
+function RenderAttemptStatus(data, type, row)
+{
+    var st = AttemptStatus(data, row.ExitCode);
+    if(type === "filter")
+        return data + " " + st.label;
+    if(type !== "display")
+        return data;
+    var hasCode = row.ExitCode !== null && row.ExitCode !== undefined && row.ExitCode !== "";
+    var tip = EscHtml("Status " + data + (hasCode ? " \u00b7 exit code " + row.ExitCode : ""));
+    return '<span class="att ' + st.cls + '" title="' + tip + '">' + EscHtml(st.label) + '</span>';
+}
+function RenderFlag(data, type)
+{
+    if(type !== "display")
+        return data;
+    if(data === null || data === undefined || data === "")
+        return '<span class="flag-na">\u2013</span>';
+    return String(data) === "1" ? '<span class="flag-yes" title="Yes (1)">\u2713</span>' : '<span class="flag-no" title="No (0)">\u2715</span>';
+}
+var ATT_CHIPS = [
+    {key: "all", label: "All", always: true},
+    {key: "failed", label: "Failed", cls: "att-failed", always: true},
+    {key: "running", label: "Running", cls: "att-running", always: true},
+    {key: "idle", label: "Idle", cls: "att-idle", always: true},
+    {key: "held", label: "Held", cls: "att-held"},
+    {key: "transferring", label: "Transferring", cls: "att-transfer"},
+    {key: "completed", label: "Completed", cls: "att-ok", always: true},
+    {key: "removed", label: "Removed", cls: "att-removed"},
+    {key: "suspended", label: "Suspended", cls: "att-suspended"},
+    {key: "other", label: "Other", cls: "att-unknown"}
+];
+// attCounts comes from the server in server-side mode; client-side mode counts the loaded rows
+var attChip = "all", attCounts = null, attCountsAt = 0, attServerSide = false;
+$.fn.dataTable.ext.search.push(function(settings, searchData, index, row){
+    if(settings.nTable.id !== "AttemptsTable" || attChip === "all")
+        return true;
+    return AttemptStatus(row.Status, row.ExitCode).group === attChip;
+});
+function RenderAttChips()
+{
+    if(!AttemptsTable)
+        return;
+    var counts = attCounts;
+    if(!attServerSide)
+    {
+        counts = {all: 0};
+        AttemptsTable.rows().data().each(function(r){
+            var g = AttemptStatus(r.Status, r.ExitCode).group;
+            counts[g] = (counts[g] || 0) + 1;
+            counts.all++;
+        });
+    }
+    if(counts)
+        RenderChips(document.getElementById("attChips"), ATT_CHIPS, counts, attChip, "chip-dot", PickAttChip);
+}
+function PickAttChip(key)
+{
+    attChip = key;
+    RenderAttChips();
+    if(AttemptsTable)
+        AttemptsTable.draw();
+}
+
+var attActiveOnly = false, attProjectActive = false;
+function MakeAttemptsTable(projID, proj)
+{
+    var panel = document.getElementById("AttemptsContainer");
+    HideProjInfo();
+    document.getElementById("Attempts_header").textContent = "Project " + projID + " details";
+    document.getElementById("Attempts_count").textContent = "";
+    attProjectActive = IsActiveProject(proj);
+    if($.fn.dataTable.isDataTable('#AttemptsTable'))
+    {
+        $('#AttemptsTable').DataTable().destroy();
+        $('#AttemptsTable').empty();
+    }
+    AttemptsTable = null;
+    attChip = "all";
+    attCounts = null;
+    attCountsAt = 0;
+    // job counts are not known up front, so the server pages every project
+    attServerSide = true;
+    RenderChips(document.getElementById("attChips"), ATT_CHIPS, {}, attChip, "chip-dot", PickAttChip);
+    panel.style.display = "";
+    panel.classList.remove("panel-enter");
+    void panel.offsetWidth; // restarts the entrance animation
+    panel.classList.add("panel-enter");
+
+    // column order must match php/attemptsPage.php's sortable list
+    var attemptsOpts = {
+        autoWidth: false,
+        dom: '<"dt-top"lf><"dt-scroll"t><"dt-bottom"ip>',
+        language: {search: "", searchPlaceholder: "Search jobs"},
+        columns: [
+            { title: "Is Active", data: "IsActive", className: "col-flag", render: RenderFlag },
+            { title: "Run Number", data: "RunNumber", className: "num" },
+            { title: "File Number", data: "FileNumber", className: "num" },
+            { title: "Num Evts", data: "NumEvts", className: "num", render: RenderCount },
+            { title: "Start Time", data: "Start_Time" },
+            { title: "Batch Job ID", data: "BatchJobID" },
+            { title: "Status", data: "Status", render: RenderAttemptStatus },
+            { title: "Exit Code", data: "ExitCode", className: "num" },
+            { title: "Failed Program", data: "ProgramFailed", className: "col-trunc col-wide", render: RenderTrunc },
+            { title: "Wall Time", data: "WallTime", className: "num" },
+            { title: "Data Verified?", data: "DataVerified", className: "col-flag", render: RenderFlag }
+        ]
+    };
+    if(attServerSide)
+    {
+        // only the visible page is fetched; paging, sorting, search and the status chips query the server
+        attemptsOpts.serverSide = true;
+        attemptsOpts.searchDelay = 600;
+        attemptsOpts.ajax = { url: "./php/attemptsPage.php", type: "POST", data: function(d){
+            d.projID = projID;
+            d.statusGroup = attChip;
+            d.scope = attActiveOnly ? "active" : "all";
+            // the per-status counts need a full scan, so refresh them at most every 30 s
+            if(Date.now() - attCountsAt > 30000)
+                d.statusCounts = 1;
+        } };
+    }
+    else
+    {
+        attemptsOpts.ajax = "./php/MakeTables.php?Table=Attempts&view=dash&projID=" + projID;
+    }
+    var attemptsInflight = false, attBackground = false;
+    var loading = document.getElementById("Attempts_loading");
+    AttemptsTable = $('#AttemptsTable')
+        .off('preXhr.dt xhr.dt error.dt draw.dt')
+        .on('preXhr.dt', function(){
+            attemptsInflight = true;
+            // the 5 s refresh stays quiet; first load, paging, sorting, search and chips show it
+            loading.hidden = attBackground;
+        })
+        .on('xhr.dt error.dt', function(e, settings, json, xhr){
+            attemptsInflight = false;
+            attBackground = false;
+            loading.hidden = true;
+            if(e.type === 'xhr' && json && json.statusCounts)
+            {
+                attCounts = json.statusCounts;
+                attCountsAt = Date.now();
+            }
+            if(e.type === 'xhr' && json && json.recordsTotal !== undefined)
+                document.getElementById("Attempts_count").textContent = "(" + FmtNum(attCounts ? attCounts.all : json.recordsTotal) + (attActiveOnly ? " active" : "") + " jobs)";
+            if(e.type === 'xhr' && json === null && xhr && IsPushback(xhr.status))
+                return true;
+        })
+        .on('draw.dt', RenderAttChips)
+        .DataTable(attemptsOpts);
+    if(AttemptsInterval != null)
+        clearInterval(AttemptsInterval);
+    AttemptsInterval = setInterval(function(){
+        // finished projects do not change, so only active ones are refreshed
+        if(attemptsInflight || !PollAllowed() || !attProjectActive)
+            return;
+        attBackground = true;
+        AttemptsTable.ajax.reload(null, false); // false keeps the user on the current page
+    }, 5000);
+    ShowProjectGeo(projID);
+}
+
+function CloseAttempts()
+{
+    if(AttemptsInterval != null)
+    {
+        clearInterval(AttemptsInterval);
+        AttemptsInterval = null;
+    }
+    if($.fn.dataTable.isDataTable('#AttemptsTable'))
+    {
+        $('#AttemptsTable').DataTable().destroy();
+        $('#AttemptsTable').empty();
+    }
+    document.getElementById("AttemptsContainer").style.display = "none";
+    HideProjInfo();
+    selected_Project = -1;
+    $("#ProjTable tbody tr.is-selected").removeClass("is-selected");
+    ShowAllGeo();
+    WriteRecUrl();
+}
+
+function RenderProjInfo()
+{
+    var box = document.getElementById("projInfo");
+    var p = ProjTable ? ProjTable.rows().data().toArray().filter(function(r){ return parseInt(r.ID) === selected_Project; })[0] : null;
+    $(box).empty();
+    if(!p)
+    {
+        box.textContent = "Project details unavailable.";
+        return;
+    }
+    var dl = document.createElement("dl");
+    [
+        ["Email", p.Email],
+        ["Status", ProjStatus(p.Tested).desc + " (" + p.Tested + ")"],
+        ["Submitted", p.Submit_Time],
+        ["Runs", p.RunNumLow + " \u2013 " + p.RunNumHigh],
+        ["Events", FmtNum(p.NumEvents)],
+        ["Generator", p.Generator],
+        ["Background", p.BKG],
+        ["RCDB query", p.RCDBQuery],
+        ["Recon version set", p.VersionSet],
+        ["Sim version set", p.SimVersionSet],
+        ["ANA version set", p.ANAVersionSet],
+        ["Output location", p.OutputLocation]
+    ].forEach(function(f){
+        var dt = document.createElement("dt"), dd = document.createElement("dd");
+        dt.textContent = f[0];
+        dd.textContent = f[1] === null || f[1] === undefined || f[1] === "" ? "\u2013" : String(f[1]);
+        dl.appendChild(dt);
+        dl.appendChild(dd);
+    });
+    box.appendChild(dl);
+}
+function ToggleProjInfo()
+{
+    if(!document.getElementById("projInfo").hidden)
+    {
+        HideProjInfo();
+        return;
+    }
+    RenderProjInfo();
+    document.getElementById("projInfo").hidden = false;
+    document.getElementById("projInfoBtn").setAttribute("aria-expanded", "true");
+    $(document).on("mousedown.projinfo", function(e){ if(!$(e.target).closest("#projInfo, #projInfoBtn").length) HideProjInfo(); })
+        .on("keydown.projinfo", function(e){ if(e.key === "Escape") HideProjInfo(); });
+}
+function HideProjInfo()
+{
+    document.getElementById("projInfo").hidden = true;
+    document.getElementById("projInfoBtn").setAttribute("aria-expanded", "false");
+    $(document).off(".projinfo");
+}
+
+
 
   function MakeJobsTable(resultArray)
   {
@@ -877,8 +2741,8 @@ function MakeAttemptsTable(resultArray,projID)
 
 function DisplayJobs(e,obj)
 {
-    var projID=obj.parentNode.childNodes[0].innerHTML;
-
+    var projID=obj.parentNode.childNodes[1].innerHTML;
+    selected_Project=parseInt(projID);
     
         if (window.XMLHttpRequest) {
             // code for IE7+, Firefox, Chrome, Opera, Safari
@@ -890,13 +2754,14 @@ function DisplayJobs(e,obj)
         xmlhttp.onreadystatechange = function() {
             if (this.readyState == 4 && this.status == 200) {
                 var result_to_use;
-                //console.log(this.responseText)
+                console.log("Display Jobs")
+                console.log(this.responseText)
                 if(this.responseText != "")
                 {
                 result=JSON.parse(this.responseText);
-                //result.shift();
 
                 result_to_use=result;
+                //MakeJobsTable(result_to_use)
                 MakeJobsTablenew(projID)
                 //ColorCells();
                 }
@@ -904,177 +2769,553 @@ function DisplayJobs(e,obj)
             }
         };
         
-        console.log("./php/MakeTables.php?Table=Jobs\&projID="+projID);
+       // console.log("./php/MakeTables.php?Table=Jobs\&projID="+projID);
         xmlhttp.open("GET","./php/MakeTables.php?Table=Jobs\&projID="+projID,true);
         xmlhttp.send();
 
 }
-function DisplayAttempts(e,obj)
+function DisplayAttempts(data, tr)
 {
-    var projID=obj.parentNode.childNodes[0].innerHTML;
-
-    
-        if (window.XMLHttpRequest) {
-            // code for IE7+, Firefox, Chrome, Opera, Safari
-            xmlhttp = new XMLHttpRequest();
-        } else {
-            // code for IE6, IE5
-            xmlhttp = new ActiveXObject("Microsoft.XMLHTTP");
-        }
-        xmlhttp.onreadystatechange = function() {
-            if (this.readyState == 4 && this.status == 200) {
-                var result_to_use;
-                //console.log(this.responseText)
-                if(this.responseText != "")
-                {
-                result=JSON.parse(this.responseText);
-                //result.shift();
-                console.log(result);
-                result_to_use=result;
-                MakeAttemptsTable(result_to_use,projID)
-                //ColorCells();
-                }
-                
-            }
-        };
-        
-        console.log("./php/MakeTables.php?Table=Attempts\&projID="+projID);
-        xmlhttp.open("GET","./php/MakeTables.php?Table=Attempts\&projID="+projID,true);
-        xmlhttp.send();
+    selected_Project = parseInt(data.ID);
+    $("#ProjTable tbody tr.is-selected").removeClass("is-selected");
+    $(tr).addClass("is-selected");
+    MakeAttemptsTable(data.ID, data);
+    WriteRecUrl();
+    document.getElementById("AttemptsContainer").scrollIntoView({behavior: "smooth", block: "start"});
 }
+var menuProjID = null;
+function OpenProjectMenu(projID, x, y)
+{
+    OpenCtxMenu(document.getElementById("rcntnr"), "Project " + projID, x, y);
+    menuProjID = projID;
+}
+function OpenCtxMenu(menu, header, x, y)
+{
+    HideProjectMenus();
+    menu.querySelector(".ctx-head").textContent = header;
+    menu.style.visibility = "hidden";
+    menu.style.display = "block";
+    menu.style.left = Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8)) + "px";
+    menu.style.top = (y + menu.offsetHeight > window.innerHeight - 8 ? Math.max(8, y - menu.offsetHeight) : y) + "px";
+    menu.style.visibility = "";
+    menu.querySelector(".ctx-item").focus({preventScroll: true});
+    var scrollX0 = window.pageXOffset, scrollY0 = window.pageYOffset, width0 = window.innerWidth;
+    // bind after the opening click has finished propagating
+    setTimeout(function(){
+        $(document).on("mousedown.ctxmenu touchstart.ctxmenu", function(e){ if(!$(e.target).closest(".ctx-menu").length) HideProjectMenus(); })
+            .on("keydown.ctxmenu", function(e){ if(e.key === "Escape") HideProjectMenus(); });
+        // ignore Safari's elastic bounce / trackpad inertia and iOS toolbar resizes; close on a real scroll or width change
+        $(window).on("scroll.ctxmenu", function(){
+            if(Math.abs(window.pageYOffset - scrollY0) > 40 || Math.abs(window.pageXOffset - scrollX0) > 40)
+                HideProjectMenus();
+        }).on("resize.ctxmenu", function(){
+            if(window.innerWidth !== width0)
+                HideProjectMenus();
+        });
+    }, 0);
+}
+function HideProjectMenus()
+{
+    $(".ctx-menu").hide();
+    $(document).off(".ctxmenu");
+    $(window).off(".ctxmenu");
+}
+// read-only actions only: nothing here changes a project
 function DoMenu(action)
 {
-    if(foreman)
+    var projID = menuProjID;
+    HideProjectMenus();
+    if(projID === null)
+        return;
+    if(action === "ViewForm")
     {
-            var obj= mouseOverObject;
-            console.log(obj)
-            if(obj.parentNode.childNodes[0].nodeName == "TD")
+        window.open("./SubmitSim.html?prefill=" + encodeURIComponent(projID), "_blank", "noopener");
+        return;
+    }
+    if(action === "LogArchive")
+    {
+        SetLogArchive(true);
+        return;
+    }
+    if(action === "RetrieveLogs")
+    {
+        var row = ProjTable ? ProjTable.rows().data().toArray().filter(function(r){ return parseInt(r.ID) === parseInt(projID); })[0] : null;
+        var old = row && !IsActiveProject(row);
+        RequestLogs({scope: "project", projID: projID}, "every failed attempt of project " + projID
+            + (old ? " (finished project: its logs may no longer exist)" : ""), false);
+        return;
+    }
+    if(action !== "CopyProject" && action !== "MC.config")
+        return;
+    $.ajax({url: "./php/user_util.php", data: {Mode: action, projID: projID}, dataType: "text"})
+        .done(function(text){
+            if(text === "")
+                return;
+            if(action === "CopyProject")
+                window.location.href = text;
+            else
+                ShowConfig(projID, text);
+        });
+}
+function ShowConfig(projID, text)
+{
+    var modal = document.getElementById("configModal"), copy = document.getElementById("configCopy");
+    document.getElementById("configTitle").textContent = "MC.config · project " + projID;
+    document.getElementById("configText").textContent = text;
+    copy.textContent = "Copy";
+    modal.hidden = false;
+    copy.focus({preventScroll: true});
+    $(document).off("keydown.config").on("keydown.config", function(e){ if(e.key === "Escape") HideConfig(); });
+}
+function HideConfig()
+{
+    document.getElementById("configModal").hidden = true;
+    $(document).off("keydown.config");
+}
+function CopyConfig()
+{
+    var copy = document.getElementById("configCopy"), text = document.getElementById("configText").textContent;
+    var done = function(){ copy.textContent = "Copied"; };
+    if(navigator.clipboard && window.isSecureContext)
+        navigator.clipboard.writeText(text).then(done);
+    else
+    {
+        var range = document.createRange();
+        range.selectNodeContents(document.getElementById("configText"));
+        window.getSelection().removeAllRanges();
+        window.getSelection().addRange(range);
+        if(document.execCommand("copy"))
+            done();
+    }
+}
+
+// ---- usage stats popup: php/stats.php sends daily totals, binning/windowing/CSV happen here ----
+var statsData = null, statsOpen = false, statsSeq = 0, statsTimer = null, statsResize = null, statsError = "";
+var statsMetric = "core", statsCum = false, statsPlotted = null;
+var STATS_METRICS = {
+    core: {name: "Core hours", unit: "core-hours", color: "#8ad4ff", fill: "rgba(138, 212, 255, 0.15)", count: "Attempts",
+           note: "Wall time \u00d7 cores requested for every attempt (removed ones excluded), binned by the day the attempt was created."},
+    cpu:  {name: "CPU hours", unit: "CPU hours", color: "#3fd1c1", fill: "rgba(63, 209, 193, 0.15)", count: "Attempts",
+           note: "CPU time reported by the batch system for every attempt (removed ones excluded), binned by the day the attempt was created."},
+    disk: {name: "Output disk", unit: "", color: "#b48cff", fill: "rgba(180, 140, 255, 0.15)", count: "Projects",
+           note: "Last measured size of each project's output directory, binned by the day the project was submitted."},
+    users: {name: "Unique users", unit: "users", color: "#ffc23c", fill: "rgba(255, 194, 60, 0.15)", count: "Projects",
+           note: "Distinct submitters in each bin; the running total counts each user once, from their first project in the window."},
+    projects: {name: "Projects submitted", unit: "projects", color: "#6fdc6f", fill: "rgba(111, 220, 111, 0.15)", count: "Users",
+           note: "Projects binned by the day they were submitted."},
+    events: {name: "Events requested", unit: "events", color: "#ff8c1a", fill: "rgba(255, 140, 26, 0.15)", count: "Projects",
+           note: "Events requested by each project, binned by the day it was submitted."},
+    gens: {name: "Events by generator", unit: "events", count: "Projects",
+           note: "Events requested, split by generator and binned by submit day. The 8 largest generators in the window are shown; the rest are grouped as other."}
+};
+var STATS_GEN_TOP = 8;
+var STATS_GEN_PALETTE = ["#8ad4ff", "#3fd1c1", "#b48cff", "#ffc23c", "#ff8c1a", "#6fdc6f", "#e0457b", "#4d8dff"];
+var STATS_GEN_OTHER = "#6b6b6b";
+var STATS_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+var DAY_MS = 86400000;
+
+function SetStats(open)
+{
+    statsOpen = open;
+    document.getElementById("statsModal").hidden = !open;
+    clearTimeout(statsTimer);
+    $(document).off(".stats");
+    $(window).off(".stats");
+    if(!open)
+    {
+        statsSeq++;
+        document.getElementById("statsBtn").focus({preventScroll: true});
+        return;
+    }
+    $(document).on("keydown.stats", function(e){ if(e.key === "Escape") SetStats(false); });
+    $(window).on("resize.stats", function(){ clearTimeout(statsResize); statsResize = setTimeout(RenderStats, 150); });
+    RenderStats();
+    LoadStats();
+}
+// a cold cache is built a slice per request, so keep asking until it reports done
+function LoadStats()
+{
+    clearTimeout(statsTimer);
+    if(!statsOpen)
+        return;
+    var seq = ++statsSeq, loading = document.getElementById("statsLoading");
+    loading.hidden = false;
+    if(!statsData || !statsData.core.building)
+        loading.textContent = "Loading\u2026";
+    $.getJSON("./php/stats.php").done(function(s){
+        if(seq !== statsSeq)
+            return;
+        if(!s || s.error)
+        {
+            statsError = "stats unavailable" + (s && s.error ? " (" + s.error + ")" : "");
+            loading.hidden = true;
+            RenderStats();
+            return;
+        }
+        statsError = "";
+        statsData = s;
+        if(s.core.building)
+        {
+            loading.textContent = "Building usage history\u2026 " + Math.round(s.core.progress * 100) + "%";
+            statsTimer = setTimeout(LoadStats, 500);
+        }
+        else
+            loading.hidden = true;
+        RenderStats();
+    }).fail(function(){
+        if(seq !== statsSeq)
+            return;
+        statsError = "stats request failed";
+        loading.hidden = true;
+        RenderStats();
+    });
+}
+$(function(){
+    $("#statsMetric").on("click", ".chip", function(){
+        statsMetric = this.getAttribute("data-metric");
+        $("#statsMetric .chip").each(function(){
+            var on = this.getAttribute("data-metric") === statsMetric;
+            this.classList.toggle("active", on);
+            this.setAttribute("aria-checked", on ? "true" : "false");
+        });
+        RenderStats();
+    });
+});
+function ToggleStatsCum()
+{
+    statsCum = !statsCum;
+    var b = document.getElementById("statsCum");
+    b.classList.toggle("active", statsCum);
+    b.setAttribute("aria-pressed", statsCum ? "true" : "false");
+    RenderStats();
+}
+function SetStatsRange(v)
+{
+    var custom = document.getElementById("statsCustom");
+    custom.hidden = v !== "custom";
+    if(v === "custom" && !document.getElementById("statsFrom").value)
+    {
+        var w = StatsWindow("12m", null);
+        document.getElementById("statsFrom").value = IsoDay(w.from);
+        document.getElementById("statsTo").value = IsoDay(w.to);
+    }
+    RenderStats();
+}
+// day arithmetic is done on UTC midnights of the JLab calendar days the server sends
+function ParseDay(s)
+{
+    return Date.UTC(+s.substr(0, 4), +s.substr(5, 2) - 1, +s.substr(8, 2));
+}
+function IsoDay(ms)
+{
+    return new Date(ms).toISOString().substr(0, 10);
+}
+function BinStart(ms, bin)
+{
+    var d = new Date(ms), y = d.getUTCFullYear(), m = d.getUTCMonth();
+    if(bin === "day") return ms;
+    if(bin === "week") return ms - ((d.getUTCDay() + 6) % 7) * DAY_MS;
+    if(bin === "month") return Date.UTC(y, m, 1);
+    if(bin === "quarter") return Date.UTC(y, m - m % 3, 1);
+    return Date.UTC(y, 0, 1);
+}
+function BinNext(ms, bin)
+{
+    var d = new Date(ms), y = d.getUTCFullYear(), m = d.getUTCMonth();
+    if(bin === "day") return ms + DAY_MS;
+    if(bin === "week") return ms + 7 * DAY_MS;
+    if(bin === "month") return Date.UTC(y, m + 1, 1);
+    if(bin === "quarter") return Date.UTC(y, m + 3, 1);
+    return Date.UTC(y + 1, 0, 1);
+}
+function BinLabel(ms, bin)
+{
+    var d = new Date(ms), y = d.getUTCFullYear(), m = d.getUTCMonth();
+    if(bin === "day") return IsoDay(ms);
+    if(bin === "week") return "week of " + IsoDay(ms);
+    if(bin === "month") return STATS_MONTHS[m] + " " + y;
+    if(bin === "quarter") return y + " Q" + (m / 3 + 1);
+    return "" + y;
+}
+// inclusive [from, to] day window; firstDay bounds "all time"
+function StatsWindow(range, firstDay)
+{
+    var today = ParseDay(LocalInputValue(Date.now())), t = new Date(today);
+    var y = t.getUTCFullYear(), m = t.getUTCMonth(), d = t.getUTCDate();
+    if(range === "30d") return {from: today - 29 * DAY_MS, to: today};
+    if(range === "12m") return {from: Date.UTC(y - 1, m, d) + DAY_MS, to: today};
+    if(range === "ytd") return {from: Date.UTC(y, 0, 1), to: today};
+    if(range === "3y") return {from: Date.UTC(y - 3, m, d) + DAY_MS, to: today};
+    if(range === "custom")
+    {
+        var f = document.getElementById("statsFrom").value, e = document.getElementById("statsTo").value;
+        if(!f || !e || f > e)
+            return null;
+        return {from: ParseDay(f), to: ParseDay(e)};
+    }
+    return {from: firstDay === null ? today : Math.min(firstDay, today), to: today};
+}
+function FmtStat(n)
+{
+    var a = Math.abs(n);
+    if(a >= 1e9) return (n / 1e9).toFixed(2) + "B";
+    if(a >= 1e6) return (n / 1e6).toFixed(2) + "M";
+    if(a >= 1e4) return (n / 1e3).toFixed(1) + "k";
+    return n.toLocaleString(undefined, {maximumFractionDigits: a < 10 ? 2 : 0});
+}
+// du sizes are powers of 1024 labelled K/M/G/T, so keep that convention
+function DiskUnit(maxBytes)
+{
+    var units = [["GB", 30], ["TB", 40], ["PB", 50]], u = units[0];
+    units.forEach(function(c){ if(maxBytes >= Math.pow(2, c[1])) u = c; });
+    return {name: u[0], div: Math.pow(2, u[1])};
+}
+function SetStatsKpi(id, label, val, sub)
+{
+    var el = document.getElementById(id);
+    el.querySelector(".lbl").textContent = label;
+    el.querySelector(".val").textContent = val;
+    el.querySelector(".sub").textContent = sub || "";
+    el.title = sub || "";
+}
+function RenderStats()
+{
+    if(!statsOpen)
+        return;
+    var chartEl = document.getElementById("statsChart"), note = document.getElementById("statsNote");
+    var meta = STATS_METRICS[statsMetric], bin = document.getElementById("statsBin").value;
+    var range = document.getElementById("statsRange").value;
+    var font = {color: "#ddd", size: 11, family: getComputedStyle(chartEl).fontFamily};
+    var layout = {width: chartEl.clientWidth, height: chartEl.clientHeight, paper_bgcolor: "black", plot_bgcolor: "black", font: font,
+        margin: {l: 64, r: 14, t: 32, b: 42}, showlegend: false, bargap: 0.15, hovermode: "closest",
+        xaxis: {type: "date", gridcolor: "#1a1a1a", zeroline: false},
+        yaxis: {gridcolor: "#222", zeroline: false, rangemode: "tozero"}, annotations: []};
+    var message = function(text, color){
+        layout.xaxis.visible = false;
+        layout.yaxis.visible = false;
+        layout.annotations = [{text: text, showarrow: false, xref: "paper", yref: "paper", x: 0.5, y: 0.5, font: {color: color || "#777", size: 13}}];
+        Plotly.react(chartEl, [], layout, {displayModeBar: false});
+        ["sk-total", "sk-avg", "sk-peak", "sk-count"].forEach(function(id){ SetStatsKpi(id, document.querySelector("#" + id + " .lbl").textContent, "\u2013", ""); });
+        document.getElementById("statsCsv").disabled = true;
+        statsPlotted = null;
+    };
+    note.textContent = meta.note;
+    if(statsError && !statsData)
+        return message(statsError, "#ff5a3c");
+    if(!statsData)
+        return message("loading\u2026");
+    if(statsData.core.building)
+        return message("Building usage history\u2026 " + Math.round(statsData.core.progress * 100) + "%<br><span style='font-size:11px'>first load only; later visits are instant</span>", "#8ad4ff");
+
+    var m = statsMetric, fromAttempts = m === "core" || m === "cpu";
+    var projRows = statsData.projects.rows, genNames = statsData.projects.gens;
+    var firstDay = null;
+    (fromAttempts ? statsData.core.days : projRows).forEach(function(r){
+        if(m === "disk" && r[1] === null)
+            return;
+        var t = ParseDay(r[0]);
+        if(firstDay === null || t < firstDay)
+            firstDay = t;
+    });
+    var win = StatsWindow(range, firstDay);
+    if(!win)
+        return message("pick a start date on or before the end date");
+
+    var starts = [], idx = {};
+    for(var b = BinStart(win.from, bin); b <= win.to; b = BinNext(b, bin))
+    {
+        idx[b] = starts.length;
+        starts.push(b);
+    }
+    var nB = starts.length;
+    var zeros = function(){ var a = []; for(var i = 0; i < nB; i++) a.push(0); return a; };
+    var binOf = function(day){ var t = ParseDay(day); return t < win.from || t > win.to ? -1 : idx[BinStart(t, bin)]; };
+
+    // series: [{name, color, fill, vals}] stacked in order; counts feed the fourth tile and the CSV
+    var series = [], counts = zeros(), countTotal = null, cumTotal = null, total = null, unmeasured = 0;
+    var vals = zeros();
+    if(fromAttempts)
+        statsData.core.days.forEach(function(d){
+            var i = binOf(d[0]);
+            if(i < 0) return;
+            vals[i] += m === "core" ? d[1] : d[2];
+            counts[i] += d[3];
+        });
+    else if(m === "users" || m === "projects")
+    {
+        var sets = starts.map(function(){ return {}; }), all = {};
+        projRows.forEach(function(r){
+            var i = binOf(r[0]);
+            if(i < 0) return;
+            sets[i][r[2]] = 1;
+            all[r[2]] = 1;
+            if(m === "projects") vals[i]++; else counts[i]++;
+        });
+        var seen = {}, nSeen = 0;
+        if(m === "users")
+            cumTotal = [];
+        sets.forEach(function(s, i){
+            var users = Object.keys(s);
+            if(m === "projects")
+                counts[i] = users.length;
+            else
             {
-                var projID=obj.parentNode.childNodes[0].innerHTML;
-                
-                if (window.XMLHttpRequest) {
-            // code for IE7+, Firefox, Chrome, Opera, Safari
-                    xmlhttp = new XMLHttpRequest();
-                 } else {
-            // code for IE6, IE5
-                    xmlhttp = new ActiveXObject("Microsoft.XMLHTTP");
-                    }
-                    xmlhttp.onreadystatechange = function() {
-                    if (this.readyState == 4 && this.status == 200) {
-                
-                console.log(this.responseText)
-                if(this.responseText != "" && action != "MC.config")
-                {
-                    if(action == "CopyProject")
-                    {
-                        window.location.href=this.responseText
-                    }
-                    else
-                    {
-                        alert(this.responseText);
-                    }
-                
-                }
-                else
-                {
-                    prompt("MC.config file for this project",this.responseText)
-                }
-                
+                vals[i] = users.length;
+                users.forEach(function(u){ if(!seen[u]) { seen[u] = 1; nSeen++; } });
+                cumTotal.push(nSeen);
             }
-        };
-        
-        console.log("./php/foreman_util.php?Mode="+action+"\&projID="+projID)
-        xmlhttp.open("GET","./php/foreman_util.php?Mode="+action+"\&projID="+projID,true);
-        xmlhttp.send();
-            }
+        });
+        if(m === "users") total = nSeen; else countTotal = Object.keys(all).length;
+    }
+    else if(m === "gens")
+    {
+        var perGen = genNames.map(zeros), genSum = genNames.map(function(){ return 0; });
+        projRows.forEach(function(r){
+            var i = binOf(r[0]);
+            if(i < 0) return;
+            perGen[r[4]][i] += r[3];
+            genSum[r[4]] += r[3];
+            counts[i]++;
+        });
+        var order = genNames.map(function(n, g){ return g; }).filter(function(g){ return genSum[g] > 0; })
+            .sort(function(a, c){ return genSum[c] - genSum[a]; });
+        order.slice(0, STATS_GEN_TOP).forEach(function(g, k){
+            series.push({name: genNames[g], color: STATS_GEN_PALETTE[k % STATS_GEN_PALETTE.length], vals: perGen[g]});
+        });
+        if(order.length > STATS_GEN_TOP)
+        {
+            var other = zeros();
+            order.slice(STATS_GEN_TOP).forEach(function(g){ perGen[g].forEach(function(v, i){ other[i] += v; }); });
+            series.push({name: "other (" + (order.length - STATS_GEN_TOP) + ")", color: STATS_GEN_OTHER, vals: other});
+        }
+    }
+    else
+        projRows.forEach(function(r){
+            var i = binOf(r[0]);
+            if(i < 0) return;
+            if(m === "disk" && r[1] === null) { unmeasured++; return; }
+            vals[i] += m === "disk" ? r[1] : r[3];
+            counts[i]++;
+        });
+    if(m !== "gens")
+        series = [{name: meta.name, color: meta.color, fill: meta.fill, vals: vals}];
+
+    var binTotal = zeros();
+    series.forEach(function(s){ s.vals.forEach(function(v, i){ binTotal[i] += v; }); });
+    if(cumTotal === null)
+    {
+        var run = 0;
+        cumTotal = binTotal.map(function(v){ return run += v; });
+    }
+    if(total === null) total = nB ? cumTotal[nB - 1] : 0;
+    if(countTotal === null) countTotal = counts.reduce(function(a, c){ return a + c; }, 0);
+
+    var unit = meta.unit, div = 1;
+    if(m === "disk")
+    {
+        var du = DiskUnit(statsCum ? total : Math.max.apply(null, binTotal.concat([0])));
+        unit = du.name;
+        div = du.div;
+    }
+    var labels = starts.map(function(s){ return BinLabel(s, bin); });
+    var x = starts.map(IsoDay), multi = series.length > 1, traces = [];
+    var countName = meta.count.toLowerCase();
+    if(!multi)
+    {
+        var s0 = series[0];
+        var hover = starts.map(function(s, i){
+            return "<b>" + labels[i] + "</b><br>" + FmtStat(binTotal[i] / div) + " " + unit
+                + (statsCum ? "<br>" + FmtStat(cumTotal[i] / div) + " " + unit + (m === "users" ? " in total" : " so far") : "")
+                + "<br>" + FmtNum(counts[i]) + " " + countName;
+        });
+        var y = (statsCum ? cumTotal : binTotal).map(function(v){ return v / div; });
+        traces.push(statsCum
+            ? {type: "scatter", mode: "lines", x: x, y: y, line: {color: s0.color, width: 2, shape: "hv"}, fill: "tozeroy", fillcolor: s0.fill,
+               text: hover, hoverinfo: "text"}
+            : {type: "bar", x: x, y: y, marker: {color: s0.color}, text: hover, textposition: "none", hoverinfo: "text"});
     }
     else
     {
-        var obj= mouseOverObject;
-            console.log(obj)
-            if(obj.parentNode.childNodes[0].nodeName == "TD")
+        // this Plotly (1.36) has no stackgroup, so cumulative areas are stacked by hand
+        var base = zeros();
+        series.forEach(function(s, k){
+            var run = 0, own = s.vals.map(function(v){ return run += v; });
+            var mine = statsCum ? own : s.vals;
+            var hover = mine.map(function(v, i){
+                return "<b>" + s.name + "</b> \u00b7 " + labels[i] + "<br>" + FmtStat(v) + " " + unit + (statsCum ? " so far" : "");
+            });
+            if(statsCum)
             {
-                var projID=obj.parentNode.childNodes[0].innerHTML;
-                
-                if (window.XMLHttpRequest) {
-            // code for IE7+, Firefox, Chrome, Opera, Safari
-                    xmlhttp = new XMLHttpRequest();
-                 } else {
-            // code for IE6, IE5
-                    xmlhttp = new ActiveXObject("Microsoft.XMLHTTP");
-                    }
-                    xmlhttp.onreadystatechange = function() {
-                    if (this.readyState == 4 && this.status == 200) {
-                
-                console.log(this.responseText)
-                if(this.responseText != "")
-                {
-                    if(action == "MC.config")
-                    {
-                        //prompt("MC.config file for this project",this.responseText)
-                        alert(this.responseText)
-                    }
-                    else if(action == "CopyProject")
-                    {
-                        window.location.href=this.responseText
-                    }
-                    else
-                    {
-                        alert(this.responseText);
-                    }
-                
-                }
-                
+                base = base.map(function(v, i){ return v + own[i]; });
+                traces.push({type: "scatter", mode: "lines", name: s.name, x: x, y: base.slice(), line: {color: s.color, width: 1.5, shape: "hv"},
+                    fill: k === 0 ? "tozeroy" : "tonexty", text: hover, hoverinfo: "text"});
             }
-        };
-        
-        console.log("./php/user_util.php?Mode="+action+"\&projID="+projID)
-        xmlhttp.open("GET","./php/user_util.php?Mode="+action+"\&projID="+projID,true);
-        xmlhttp.send();
-            }       
+            else
+                traces.push({type: "bar", name: s.name, x: x, y: s.vals, marker: {color: s.color}, text: hover, textposition: "none", hoverinfo: "text"});
+        });
+        var wide = chartEl.clientWidth >= 640;
+        layout.showlegend = true;
+        layout.barmode = "stack";
+        layout.legend = wide
+            ? {orientation: "v", x: 1.01, xanchor: "left", y: 1, yanchor: "top", traceorder: "reversed", font: {color: "#ddd", size: 10}}
+            : {orientation: "h", x: 0, xanchor: "left", y: -0.12, yanchor: "top", font: {color: "#ddd", size: 10}};
+        if(wide) layout.margin.r = 150; else layout.margin.b = 90;
     }
+    layout.yaxis.title = unit + (statsCum ? " (cumulative)" : " / " + bin);
+    layout.yaxis.titlefont = {size: 11, color: "#fff"};
+    layout.annotations = [{text: meta.name + (statsCum ? ", running total" : " per " + bin)
+            + " <span style='font-size:10px;color:#777'>(" + IsoDay(win.from) + " \u2013 " + IsoDay(win.to) + ")</span>",
+        showarrow: false, xref: "paper", yref: "paper", x: 0, y: 1, xanchor: "left", yanchor: "bottom", yshift: 8,
+        font: {color: "#8ad4ff", size: 12}}];
+    if(total === 0)
+        layout.annotations.push({text: "no data in this window", showarrow: false, xref: "paper", yref: "paper", x: 0.5, y: 0.5, font: {color: "#777", size: 13}});
+    Plotly.react(chartEl, traces, layout, {displayModeBar: false});
+
+    var peak = 0;
+    binTotal.forEach(function(v, i){ if(v > binTotal[peak]) peak = i; });
+    var fmtU = function(v){ return FmtStat(v / div) + (m === "disk" ? " " + unit : ""); };
+    var sumBins = binTotal.reduce(function(a, v){ return a + v; }, 0);
+    SetStatsKpi("sk-total", "Total", fmtU(total), m === "disk" ? "" : m === "users" ? "distinct users in window" : unit + " in window");
+    SetStatsKpi("sk-avg", "Average / " + bin, fmtU(nB ? sumBins / nB : 0), nB + " " + bin + (nB === 1 ? "" : "s"));
+    SetStatsKpi("sk-peak", "Peak " + bin, total ? fmtU(binTotal[peak]) : "\u2013", total ? labels[peak] : "");
+    SetStatsKpi("sk-count", meta.count, FmtNum(countTotal),
+        m === "disk" ? (unmeasured ? FmtNum(unmeasured) + " without a recorded size" : "all measured")
+        : m === "projects" ? "distinct submitters" : fromAttempts ? "created in window" : "submitted in window");
+
+    var digits = m === "disk" ? 4 : fromAttempts ? 2 : 0;
+    var col = {core: "core_hours", cpu: "cpu_hours", disk: "output_" + unit, users: "unique_users", projects: "projects", events: "events", gens: "events"}[m];
+    var header = ["bin_start", "bin_end", "label", col, "cumulative_" + col, countName];
+    if(multi)
+        series.forEach(function(s){ header.push("events_" + s.name); });
+    statsPlotted = {
+        file: "mcwrapper-" + m + "-per-" + bin + "-" + IsoDay(win.from) + "_" + IsoDay(win.to) + ".csv",
+        header: header,
+        rows: starts.map(function(s, i){
+            var row = [IsoDay(Math.max(s, win.from)), IsoDay(Math.min(BinNext(s, bin) - DAY_MS, win.to)), labels[i],
+                (binTotal[i] / div).toFixed(digits), (cumTotal[i] / div).toFixed(digits), counts[i]];
+            if(multi)
+                series.forEach(function(sr){ row.push(sr.vals[i].toFixed(0)); });
+            return row;
+        })
+    };
+    document.getElementById("statsCsv").disabled = false;
+    note.textContent = meta.note + (m === "disk" && unmeasured ? " Sizes are only recorded for projects tracked since that was added." : "")
+        + (statsData.generated ? " Updated " + new Date(statsData.generated).toLocaleString() + "." : "");
 }
-function ColorCells()
+function DownloadStatsCsv()
 {
-    if(ProjTable)
-    {
-    for(var r=0;r<ProjTable.rows()[0].length;r++)
-        {
-            for(var c=0;c<ProjTable.columns()[0].length;c++)
-            {
-                
-                    var thisCell=ProjTable.cell(r,c);
-                    
-                        $(thisCell).addClass('blackbkg')
-            }
-        }
-    }
-    if(JobsTable)
-    {
-    for(var r=0;r<JobsTable.rows()[0].length;r++)
-        {
-            for(var c=0;c<JobsTable.columns()[0].length;c++)
-            {
-                
-                    var thisCell=JobsTable.cell(r,c);
-                    
-                        $(JobsTable).addClass('blackbkg')
-            }
-        }
-    }
-    if(AttemptsTable)
-    {
-    for(var r=0;r<AttemptsTable.rows()[0].length;r++)
-        {
-            for(var c=0;c<AttemptsTable.columns()[0].length;c++)
-            {
-                
-                    var thisCell=AttemptsTable.cell(r,c);
-                    
-                        $(AttemptsTable).addClass('blackbkg')
-            }
-        }
-    }
+    if(!statsPlotted)
+        return;
+    var cell = function(v){ v = String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    var lines = [statsPlotted.header].concat(statsPlotted.rows).map(function(r){ return r.map(cell).join(","); });
+    var url = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], {type: "text/csv"}));
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = statsPlotted.file;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
 }
 function disposeNode (node)
 {
@@ -1115,9 +3356,7 @@ function disposeNode (node)
         }
     }
 }   // disposeNode
-function sleep (time) {
-  return new Promise((resolve) => setTimeout(resolve, time));
-}
+
 function disposeHierarchy (node, callback)
 {
     if(node)
@@ -1136,96 +3375,325 @@ function disposeHierarchy (node, callback)
         }
     }
 }
+function GetNews()
+  {
+    
+        if (window.XMLHttpRequest) {
+            // code for IE7+, Firefox, Chrome, Opera, Safari
+            xmlhttp = new XMLHttpRequest();
+        } else {
+            // code for IE6, IE5
+            xmlhttp = new ActiveXObject("Microsoft.XMLHTTP");
+        }
+        xmlhttp.onreadystatechange = function() {
+            if (this.readyState == 4) {
+                NotePollStatus(this);
+                news_lock = true;
+            }
+            if (this.readyState == 4 && this.status == 200) {
+                //console.log("news")
+                //console.log(this.responseText)
+                if(this.responseText != "")
+                {
+                    newsList=JSON.parse(this.responseText);
+                    MakeNews(newsList);
+
+                }
+                
+            }
+        };
+        
+         
+        //console.log("mchb.php");
+        xmlhttp.open("GET","./php/getNews.php",true);
+        xmlhttp.send();
+  }
+  var lastNewsKey = null;
+  function MakeNews(newsList)
+  {
+    var stand = document.getElementById("newsstand");
+    var key = JSON.stringify(newsList);
+    // rebuilding restarts the scroll, so only do it when the news changed
+    if(key !== lastNewsKey)
+    {
+        lastNewsKey = key;
+        $(stand).empty();
+        stand.className = "";
+        if(newsList.length)
+        {
+            var isAlert = newsList.some(function(n){ return n.type === "ALERT"; });
+            stand.className = "news-bar " + (isAlert ? "news-alert" : "news-info");
+            var label = document.createElement("span");
+            label.className = "news-label";
+            label.textContent = isAlert ? "Alert" : "News";
+            var viewport = document.createElement("div");
+            viewport.className = "news-viewport";
+            var track = document.createElement("div");
+            track.className = "news-track";
+            newsList.forEach(function(n){
+                var item = document.createElement("span");
+                item.className = "news-item" + (n.type === "ALERT" ? " is-alert" : "");
+                // news files are written by the maintainers and may contain markup
+                item.innerHTML = "<strong>" + n.header + "</strong> " + n.text;
+                track.appendChild(item);
+            });
+            viewport.appendChild(track);
+            stand.appendChild(label);
+            stand.appendChild(viewport);
+            track.style.animationDuration = Math.max(15, track.offsetWidth / 90) + "s";
+        }
+    }
+    news_lock = true;
+  }
     </script>
 <body style="background-color:black" >
-        <div id="newsstand">
-            </div>
-        <div class="header-block">
-        <div class="header-menu">
-                <nav role="navigation">
-                        <div id="menuToggle">
-                          <!--
-                          A fake / hidden checkbox is used as click reciever,
-                          so you can use the :checked selector on it.
-                          -->
-                          <input type="checkbox" />
-                          
-                          <!--
-                          Some spans to act as a hamburger.
-                          
-                          They are acting like a real hamburger,
-                          not that McDonalds stuff.
-                          -->
-                          <span></span>
-                          <span></span>
-                          <span></span>
-                          
-                          <!--
-                          Too bad the menu has to be inside of the button
-                          but hey, it's pure CSS magic.
-                          -->
-                          <ul id="menu">
-                            <a href="https://halldweb-rh9.jlab.org/gluex_sim/SubmitSim.html"><li>Submit Form</li></a>
-                            <a href="https://halldweb-rh9.jlab.org/gluex_sim/Dashboard.html"><li>Dashboard</li></a>
-                            <a href="https://github.com/JeffersonLab/gluex_MCwrapper"><li>Github Repository</li></a>
-                            <a href="mailto: tbritton@jlab.org"><li>Contact Me</li></a>
-                          </ul>
-                        </div>
-                      </nav>
-        </div>
-        <div class="header-info">
-                <div id="globe" width="1250">
-        
-                    </div>
-                    <div id="graphs">
-                    
-                    <img class="graph" src="" id="condor_running"/>
-                    
-                    <img class="graph" src="" id="condor_idle"/>
-                    
-                    </div>
-        
-        </div>
-        
-        <div class="header-hb">
-            <div>
-            <img id="logo" src="./imgs/whitelogo.png" class="logo"  alt="logo" width="125" height="160" align="right">
-            </div>
-            <div>
-            
+<div id="newsstand">
+</div>
+<div class="header-block">
+<div class="header-menu">
+        <nav role="navigation">
+                <div id="menuToggle">
+                  <!--
+                  A fake / hidden checkbox is used as click reciever,
+                  so you can use the :checked selector on it.
+                  -->
+                  <input type="checkbox" aria-label="Toggle navigation" title="Toggle navigation" />
+                  
+                  <!--
+                  Some spans to act as a hamburger.
+                  
+                  They are acting like a real hamburger,
+                  not that McDonalds stuff.
+                  -->
+                  <span></span>
+                  <span></span>
+                  <span></span>
+                  
+                  <!--
+                  Too bad the menu has to be inside of the button
+                  but hey, it's pure CSS magic.
+                  -->
+                  <ul id="menu">
+                    <a href="https://halldweb-rh9.jlab.org/gluex_sim/SubmitSim.html"><li>Submit Form</li></a>
+                    <a href="https://halldweb-rh9.jlab.org/gluex_sim/Dashboard.html"><li>Dashboard</li></a>
+                    <a href="https://github.com/JeffersonLab/gluex_MCwrapper"><li>Github Repository</li></a>
+                    <a href="https://www.overleaf.com/read/bqynmnwstzfx"><li>Documentation</li></a>
+                    <a href="mailto: tbritton@jlab.org;ppauli@jlab.org"><li>Contact Me</li></a>
+                  </ul>
                 </div>
+              </nav>
+</div>
+<div class="header-info tab-health" id="headerInfo">
+        <div id="headerTabs">
+            <button type="button" id="tabHealthBtn" class="active" onclick="ShowHeaderTab('health')">Health</button>
+            <button type="button" id="tabGlobeBtn" onclick="ShowHeaderTab('globe')">Globe</button>
+            <button type="button" id="tabGraphsBtn" onclick="ShowHeaderTab('graphs')">Graphs</button>
         </div>
-        </div>
-        <div class="table-block" id="tableBlock">
-        
-            <div class="container table" id="ProjContainer" >
-                   <font size="32" color="white"> Projects  </font> <input type="button" onClick="QueryDatabase()" value="Refresh tables">  
-                   <table cellpadding="0" cellspacing="0" border="1" class="dataTable table" id="ProjTable">
-               
-                   </table>
-            </div>
-        
-        </div>
-        <div id='cntnr'>
-            <font color="black" id="cntnr_contextHeader"></font>
-            </hr>
-            <div id='items' class="btn-group">
-              <button onclick="DoMenu('CopyProject')"><font color="black">CopyProject</font></button>
-              <button onclick="DoMenu('MC.config')"><font color="black">Get MC.config File</font></button>
-              
-            </div>
-            <hr/>
-            
-        
-        </div>
-        <div id='ucntnr'>
-            <font color="black" id="ucntnr_contextHeader"></font>
-            </hr>
-                <div id='uitems' class="btn-group">
-                  <button onclick="DoMenu('CopyProject')"><font color="black">CopyProject</font></button>
-                  <button onclick="DoMenu('MC.config')"><font color="black">Get MC.config File</font></button>
-                 
+            <div id="health">
+                <div class="health-title">System health
+                    <select id="healthRange" class="health-range" title="Window for outcomes and charts; idle/running/queue figures are always current" onchange="SetHealthRange(this.value)">
+                        <option value="1h">last 1 h</option>
+                        <option value="2h">last 2 h</option>
+                        <option value="6h">last 6 h</option>
+                        <option value="12h">last 12 h</option>
+                        <option value="24h" selected>last 24 h</option>
+                        <option value="7d">last 7 days</option>
+                        <option value="30d">last 30 days</option>
+                        <option value="custom">custom&hellip;</option>
+                    </select>
+                    <span id="healthCustom" class="health-custom" style="display:none" title="JLab (US Eastern) time">
+                        <input type="datetime-local" id="healthFrom" class="health-range"> &ndash;
+                        <input type="datetime-local" id="healthTo" class="health-range">
+                        <button type="button" class="health-range" onclick="ApplyHealthCustom()">Go</button>
+                    </span>
+                    <button type="button" class="health-range" onclick="SaveHealthPng()" title="Save the Health panel as a PNG"><span class="save-icon" aria-hidden="true"></span> PNG</button>
+                    <span class="health-foot" id="healthFoot">loading&hellip;</span></div>
+                <div class="health-kpis">
+                    <div class="health-kpi" id="hk-success"><div class="lbl">Success</div><div class="val">&ndash;</div><div class="sub"></div></div>
+                    <div class="health-kpi" id="hk-attempts"><div class="lbl">Attempts finished</div><div class="val">&ndash;</div><div class="sub"></div></div>
+                    <div class="health-kpi" id="hk-idle"><div class="lbl">Idle</div><div class="val">&ndash;</div><div class="sub"></div></div>
+                    <div class="health-kpi" id="hk-running"><div class="lbl">Running / held</div><div class="val">&ndash;</div><div class="sub"></div></div>
+                    <div class="health-kpi" id="hk-eta"><div class="lbl">Queue empty in</div><div class="val">&ndash;</div><div class="sub"></div></div>
+                    <div class="health-kpi" id="hk-throughput"><div class="lbl">Throughput</div><div class="val">&ndash;</div><div class="sub"></div></div>
+                    <div class="health-kpi" id="hk-starts"><div class="lbl">Start rate</div><div class="val">&ndash;</div><div class="sub"></div></div>
+                    <div class="health-kpi" id="hk-wall"><div class="lbl">Avg wall (ok)</div><div class="val">&ndash;</div><div class="sub"></div></div>
+                </div>
+                <div class="health-charts">
+                    <div class="health-chart" id="healthPie"></div>
+                    <div class="health-chart" id="healthHourly"></div>
                 </div>
             </div>
-        </body>
-        </html>
+        <div id="globePanel">
+            <div id="globeControls" role="group" aria-label="Globe scope"></div>
+            <div id="globe"></div>
+        </div>
+            <div id="graphs">
+            
+            <img class="graph" src="" id="condor_running"/>
+            
+            <img class="graph" src="" id="condor_idle"/>
+            
+            </div>
+
+</div>
+
+<div class="header-hb">
+    <div>
+    <img id="logo" src="./imgs/whitelogo.png" class="logo"  alt="logo" width="125" height="160" >
+        <div class="hb-title">Services</div>
+        <div class="hb-card" id="hb-drone"><div class="hb-name">Dispatcher</div><div class="hb-state">&ndash;</div><div class="hb-sub"></div></div>
+        <div class="hb-card" id="hb-submitter"><div class="hb-name">Submitter</div><div class="hb-state">&ndash;</div><div class="hb-sub"></div></div>
+        <div class="hb-card" id="hb-overlord"><div class="hb-name">Monitoring</div><div class="hb-state">&ndash;</div><div class="hb-sub"></div></div>
+        <div class="hb-card" id="hb-librarian"><div class="hb-name">Librarian</div><div class="hb-state">&ndash;</div><div class="hb-sub"></div></div>
+        <div class="hb-logreqs" id="logReqBox" role="status" aria-live="polite" hidden></div>
+</div>
+</div>
+</div>
+<main class="table-block" id="tableBlock">
+    <section class="dash-panel panel-enter" id="ProjContainer">
+        <div class="panel-head">
+            <h2 class="panel-title">Records <span class="panel-count" id="projCount"></span></h2>
+            <button type="button" class="rec-btn stats-open" id="statsBtn" onclick="SetStats(true)" title="Usage statistics: core hours and output disk over time">
+                <svg class="stats-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="9" width="3" height="6"/><rect x="6.5" y="5" width="3" height="10"/><rect x="12" y="1" width="3" height="14"/></svg>Stats</button>
+            <div class="chips" id="projChips" role="group" aria-label="Filter projects by status"></div>
+            <span class="panel-hint">Click a project for job details &middot; right-click or &#x22EF; for actions</span>
+        </div>
+        <div class="rec-filters" id="recFilters">
+            <div class="rec-search">
+                <input type="search" id="recQuery" autocomplete="off" spellcheck="false" aria-label="Search projects"
+                       placeholder="Search, e.g. gen:bggen vs:2019_11 run:30274-31057 status:complete after:2024-01">
+                <button type="button" class="rec-help-btn" id="recHelpBtn" title="Search syntax" aria-label="Search syntax" aria-expanded="false" aria-controls="recHelp">?</button>
+            </div>
+            <select id="recExp" aria-label="Experiment"><option value="">Any experiment</option></select>
+            <select id="recGen" aria-label="Generator"><option value="">Any generator</option></select>
+            <select id="recBkg" aria-label="Background"><option value="">Any background</option></select>
+            <select id="recVs" aria-label="Recon version set"><option value="">Any recon version set</option></select>
+            <select id="recSvs" aria-label="Sim version set"><option value="">Any sim version set</option></select>
+            <span class="rec-date" title="Submitted between (inclusive)">Submitted
+                <input type="date" id="recFrom" aria-label="Submitted on or after"> &ndash;
+                <input type="date" id="recTo" aria-label="Submitted on or before"></span>
+            <button type="button" class="chip" id="recMine" aria-pressed="false" title="Only projects you submitted">My projects</button>
+            <button type="button" class="rec-btn" id="recClear">Clear</button>
+            <button type="button" class="rec-btn" id="recShare" title="Copy a link to this view">Copy link</button>
+        </div>
+        <div class="rec-help" id="recHelp" hidden>
+            <p>Words match anywhere in a project. Use <code>field:value</code> to target one field, quotes for spaces, and a leading <code>-</code> to exclude.</p>
+            <table>
+                <tr><td><code>gen:bggen</code></td><td>generator contains</td><td><code>bkg:random</code></td><td>background contains</td></tr>
+                <tr><td><code>vs:2019_11</code></td><td>recon version set</td><td><code>svs:5.2</code></td><td>sim version set</td></tr>
+                <tr><td><code>ana:</code>, <code>rcdb:</code>, <code>out:</code>, <code>rl:</code></td><td>analysis set, RCDB query, output, reactions</td><td><code>email:smith</code></td><td>submitter email</td></tr>
+                <tr><td><code>id:4988</code> <code>id:4900-5000</code></td><td>project ID or range</td><td><code>run:30274</code> <code>run:30000-31000</code></td><td>run range overlaps</td></tr>
+                <tr><td><code>events:&gt;1M</code></td><td>events (&gt;, &lt;, =; k/M/B)</td><td><code>status:complete</code></td><td>status name or code</td></tr>
+                <tr><td><code>after:2024-01</code> <code>before:2025</code></td><td>submit date</td><td><code>is:active</code> <code>is:mine</code></td><td>still active / yours</td></tr>
+                <tr><td><code>exp:CPP</code></td><td>experiment</td><td><code>-gen:genr8</code></td><td>exclude</td></tr>
+            </table>
+        </div>
+        <table class="dash-table intro" id="ProjTable"></table>
+    </section>
+    <section class="dash-panel" id="AttemptsContainer" style="display:none">
+        <div class="panel-head">
+            <h2 class="panel-title"><span id="Attempts_header"></span> <button type="button" class="info-btn" id="projInfoBtn" title="Project info" aria-label="Project info" aria-expanded="false" aria-controls="projInfo" onclick="ToggleProjInfo()">i</button> <span class="panel-count" id="Attempts_count"></span> <span class="panel-loading" id="Attempts_loading" hidden>Loading&hellip;</span></h2>
+            <div class="info-pop" id="projInfo" role="dialog" aria-label="Project info" hidden></div>
+            <div class="chips" id="attChips" role="group" aria-label="Filter jobs by status"></div>
+            <button type="button" class="chip" id="attActiveOnly" aria-pressed="false" title="Hide deactivated jobs">Active only</button>
+            <button type="button" class="panel-close" onclick="CloseAttempts()" title="Close details" aria-label="Close details">&times;</button>
+        </div>
+        <table class="dash-table" id="AttemptsTable"></table>
+    </section>
+</main>
+<div id="rcntnr" class="ctx-menu" role="menu">
+    <div class="ctx-head" id="rcntnr_contextHeader"></div>
+    <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('ViewForm')">View Submit Form</button>
+    <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('CopyProject')">Copy Project</button>
+    <button type="button" class="ctx-item" role="menuitem" onclick="DoMenu('MC.config')">Get MC.config File</button>
+    <div class="ctx-sep logs-only" style="display:none"></div>
+    <button type="button" class="ctx-item logs-only" role="menuitem" style="display:none" onclick="DoMenu('RetrieveLogs')">Retrieve Logs</button>
+    <button type="button" class="ctx-item logs-only" role="menuitem" style="display:none" onclick="DoMenu('LogArchive')">View Log Archive</button>
+</div>
+<div id="healthLogsMenu" class="ctx-menu" role="menu">
+    <div class="ctx-head"></div>
+    <button type="button" class="ctx-item" role="menuitem" onclick="DoHealthLogs(false)">Retrieve Logs</button>
+    <button type="button" class="ctx-item analyze-only" role="menuitem" onclick="DoHealthLogs(true)">Analyze Logs</button>
+</div>
+<div id="heldLogsMenu" class="ctx-menu" role="menu">
+    <div class="ctx-head"></div>
+    <button type="button" class="ctx-item" role="menuitem" onclick="DoHeldLogs(false)">Retrieve Held Reasons</button>
+    <button type="button" class="ctx-item analyze-only" role="menuitem" onclick="DoHeldLogs(true)">Analyze Held Reasons</button>
+</div>
+<div id="librarianMenu" class="ctx-menu" role="menu">
+    <div class="ctx-head"></div>
+    <button type="button" class="ctx-item" role="menuitem" onclick="HideProjectMenus(); SetLogArchive(true)">View Log Archive</button>
+</div>
+<div id="logArchiveModal" class="modal-backdrop" hidden onmousedown="if(event.target === this) SetLogArchive(false)">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="logArchiveTitle">
+        <div class="modal-head">
+            <h2 class="panel-title" id="logArchiveTitle">Available bundles</h2>
+            <input type="search" class="logarch-search" id="logArchiveSearch" placeholder="Request # (e.g. R42)" aria-label="Search by request number" autocomplete="off" oninput="RenderLogArchive()">
+            <button type="button" class="panel-close" id="logArchiveClose" onclick="SetLogArchive(false)" title="Close" aria-label="Close">&times;</button>
+        </div>
+        <div class="logarch-list" id="logArchiveList"></div>
+    </div>
+</div>
+<div id="configModal" class="modal-backdrop" hidden onmousedown="if(event.target === this) HideConfig()">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="configTitle">
+        <div class="modal-head">
+            <h2 class="panel-title" id="configTitle">MC.config</h2>
+            <button type="button" class="config-copy" id="configCopy" onclick="CopyConfig()">Copy</button>
+            <button type="button" class="panel-close" onclick="HideConfig()" title="Close" aria-label="Close">&times;</button>
+        </div>
+        <pre class="config-text" id="configText"></pre>
+    </div>
+</div>
+<div id="statsModal" class="modal-backdrop" hidden onmousedown="if(event.target === this) SetStats(false)">
+    <div class="modal stats-modal" role="dialog" aria-modal="true" aria-labelledby="statsTitle">
+        <div class="modal-head">
+            <h2 class="panel-title" id="statsTitle">Usage stats</h2>
+            <span class="panel-loading" id="statsLoading" hidden></span>
+            <button type="button" class="config-copy" id="statsCsv" onclick="DownloadStatsCsv()" title="Download the plotted data as CSV" disabled>CSV</button>
+            <button type="button" class="panel-close" onclick="SetStats(false)" title="Close" aria-label="Close">&times;</button>
+        </div>
+        <div class="stats-controls">
+            <div class="chips" id="statsMetric" role="radiogroup" aria-label="Statistic">
+                <button type="button" class="chip active" data-metric="core" role="radio" aria-checked="true"><span class="chip-dot" style="--c:#8ad4ff"></span>Core hours</button>
+                <button type="button" class="chip" data-metric="cpu" role="radio" aria-checked="false"><span class="chip-dot" style="--c:#3fd1c1"></span>CPU hours</button>
+                <button type="button" class="chip" data-metric="disk" role="radio" aria-checked="false"><span class="chip-dot" style="--c:#b48cff"></span>Output disk</button>
+                <span class="stats-sep" aria-hidden="true"></span>
+                <button type="button" class="chip" data-metric="users" role="radio" aria-checked="false"><span class="chip-dot" style="--c:#ffc23c"></span>Unique users</button>
+                <button type="button" class="chip" data-metric="projects" role="radio" aria-checked="false"><span class="chip-dot" style="--c:#6fdc6f"></span>Projects</button>
+                <button type="button" class="chip" data-metric="events" role="radio" aria-checked="false"><span class="chip-dot" style="--c:#ff8c1a"></span>Events</button>
+                <button type="button" class="chip" data-metric="gens" role="radio" aria-checked="false"><span class="chip-dot stats-dot-multi"></span>Events by generator</button>
+            </div>
+            <label class="stats-field">Per
+                <select id="statsBin" onchange="RenderStats()">
+                    <option value="day">day</option>
+                    <option value="week">week</option>
+                    <option value="month" selected>month</option>
+                    <option value="quarter">quarter</option>
+                    <option value="year">year</option>
+                </select></label>
+            <label class="stats-field">Window
+                <select id="statsRange" onchange="SetStatsRange(this.value)">
+                    <option value="30d">last 30 days</option>
+                    <option value="12m">last 12 months</option>
+                    <option value="ytd">this year</option>
+                    <option value="3y">last 3 years</option>
+                    <option value="all" selected>all time</option>
+                    <option value="custom">custom&hellip;</option>
+                </select></label>
+            <span class="stats-field" id="statsCustom" hidden>
+                <input type="date" id="statsFrom" aria-label="From" onchange="RenderStats()"> &ndash;
+                <input type="date" id="statsTo" aria-label="To" onchange="RenderStats()"></span>
+            <button type="button" class="chip" id="statsCum" aria-pressed="false" title="Running total across the window" onclick="ToggleStatsCum()">Cumulative</button>
+        </div>
+        <div class="health-kpis stats-kpis">
+            <div class="health-kpi" id="sk-total"><div class="lbl">Total</div><div class="val">&ndash;</div><div class="sub"></div></div>
+            <div class="health-kpi" id="sk-avg"><div class="lbl">Average</div><div class="val">&ndash;</div><div class="sub"></div></div>
+            <div class="health-kpi" id="sk-peak"><div class="lbl">Peak</div><div class="val">&ndash;</div><div class="sub"></div></div>
+            <div class="health-kpi" id="sk-count"><div class="lbl">Attempts</div><div class="val">&ndash;</div><div class="sub"></div></div>
+        </div>
+        <div class="stats-chart" id="statsChart"></div>
+        <div class="stats-note" id="statsNote"></div>
+    </div>
+</div>
+</body>
+</html>

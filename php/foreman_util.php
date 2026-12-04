@@ -209,18 +209,11 @@ function DeclareComplete($conn)
     $conn->close();
     return "Declaring Project complete even with uncompleted jobs";
 }
-function getMCconfig()
+function getMCconfig($conn)
 {
-    $cmdstr='python /group/halld/www/halldweb-rh9/html/gluex_sim/MCDispatcher.py writeconfig -rlim ' . intval($_GET["projID"]);
-    $command = escapeshellcmd($cmdstr);
-    #echo $command;
-    #echo "<br>";
-    $output = shell_exec($command);
-    #echo "done with shell exec";
-    #echo "<br>";
-    #echo $output;
-    return $output;
-    
+    require_once "mcConfig.php";
+    $text = mcConfigText($conn, intval($_GET["projID"]));
+    return $text === null ? "Error.  No such project" : $text;
 }
 function CancelProject($conn)
 {
@@ -313,7 +306,7 @@ if (in_array($authUser,$foremen,TRUE))
     }
     else if($_GET["Mode"]=="MC.config")
     {
-        $out=getMCconfig();
+        $out=getMCconfig($conn);
     }
     else if($_GET["Mode"]=="CopyProject")
     {
