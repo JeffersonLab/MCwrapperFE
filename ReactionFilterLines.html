@@ -1,59 +1,289 @@
-<html>
-    <head>
-        <title>Analysisssss Reaction Submit Form by Thomas Britton</title>
-    </head>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Analysisssss Reaction Submit Form by Thomas Britton</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script>
+        try { if(localStorage.getItem("mcwTheme") === "light") document.documentElement.setAttribute("data-theme", "light"); } catch(e) {}
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" type="text/css" href="./css/animations.css"/>
+    <link rel="stylesheet" type="text/css" href="./css/Submit.css?v=1"/>
+    <style>
+        /* The builder's JS walks these elements by tag name and child count, so all styling here is CSS-only. */
+        .rf-main { max-width: 900px; margin: 0 auto; padding: 4px 12px 24px; }
+        .rf-title { margin: 12px 0 0; color: var(--accent); font-size: 22px; font-weight: 600; }
+        .rf-help { margin-top: 6px; color: var(--muted); font-size: 14px; }
+        .rf-help summary { cursor: pointer; color: var(--accent); }
+        .rf-help ol { margin: 6px 0 0; padding-left: 20px; line-height: 1.5; }
+        .rf-help b { color: var(--strong); font-weight: 600; }
+        .rf-flags { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: flex-end; }
+        .rf-flags .field { flex: 0 0 auto; }
+        .rf-flags .field > input, .rf-flags .field > select { align-self: flex-start; }
+        .rf-flags input[type="number"] { width: 84px; }
+        .rf-flags input[type="checkbox"], #DecayLevels input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+        .rf-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; color: var(--muted); font-size: 13px; }
+        .rf-bar .rf-arrow { color: var(--accent); }
+        .rf-bar .rf-btns { display: flex; gap: 6px; margin-left: auto; }
+
+        .selectStyle { font-size: 16px; padding: 5px 8px; }
+        #DecayLevels > hr { display: none; }
+        #DecayLevels div[id^="DecayLevel_"] { color: var(--muted); font-size: 12.5px; font-weight: 500; letter-spacing: 0.4px; }
+        #DecayLevels div[id^="DecayLevel_"]:not(#DecayLevel_0) { margin-top: 12px; padding: 0 0 4px 12px; border-left: 2px solid var(--border); }
+        #DecayLevels div[id^="DecayLevel_"] > hr { display: none; }
+        #DecayLevels div[id^="DecayLine"] {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 6px;
+            margin: 6px 0;
+            font-size: 15px !important;
+            color: var(--text);
+            font-weight: normal;
+            letter-spacing: 0;
+        }
+        #DecayLevels div[id^="DecayLine"]:empty { display: none; }
+        #DecayLevels font { margin: 0 4px; color: var(--accent); font-size: 22px; line-height: 1; }
+        #DecayLevels input[type="button"], .rf-main .btn {
+            padding: 6px 12px;
+            border: 1px solid var(--input-border);
+            border-radius: 4px;
+            background: transparent;
+            color: var(--accent);
+            font: 13px var(--font);
+            cursor: pointer;
+        }
+        #DecayLevels input[type="button"]:hover, .rf-main .btn:hover { background: var(--accent-soft); border-color: var(--accent); }
+        /* the m/M button is kept only as the state holder MakeConfigLines reads; it is set from the right-click menu */
+        #DecayLevels input[id*="mM"] { display: none; }
+        #DecayLevels input[type="checkbox"] { margin-right: 10px; }
+
+        #output { width: 100%; min-height: 120px; font: 13px ui-monospace, Menlo, Consolas, monospace; }
+        .rf-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+        .rf-actions .act { min-width: 0; }
+        #collection:empty::before { content: "No reactions yet. Use \"Include in list of reactions\" to add the line above."; color: var(--muted); font-size: 13px; }
+        #collection span { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+        #collection br { display: none; }
+        #collection textarea { flex: 1 1 auto; min-height: 64px; font: 13px ui-monospace, Menlo, Consolas, monospace; }
+        #collection input[type="button"] {
+            padding: 6px 12px;
+            border: 1px solid var(--danger);
+            border-radius: 4px;
+            background: transparent;
+            color: var(--danger);
+            font: 13px var(--font);
+            cursor: pointer;
+        }
+        #collection input[type="button"]:hover { background: rgba(255, 90, 60, 0.12); }
+
+        /* non-default global flags (they add a Flags line) */
+        .rf-flags .field.is-set > label { color: var(--accent); }
+        .rf-flags .field.is-set > input[type="number"], .rf-flags .field.is-set > select { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+        #output.is-invalid { border-color: var(--danger); box-shadow: 0 0 0 2px rgba(255, 90, 60, 0.2); }
+
+        /* ---- reaction diagram banner ---- */
+        :root { --qpos: #ff8a65; --qneg: #6cb8ff; --q0: #b9c2cc; --qg: #ffd166; --rf-hole: #05080a; --bad-bg: #2a120d; }
+        :root[data-theme="light"] { --qpos: #d9480f; --qneg: #1c6fd1; --q0: #5d6974; --qg: #b07c00; --rf-hole: #fff; --bad-bg: #fdecea; }
+        /* stays pinned to the top of the window while the builder scrolls underneath */
+        .rf-banner { position: sticky; top: 0; z-index: 30; margin-top: 12px; border: 1px solid var(--border); border-radius: 6px; background: linear-gradient(var(--panel-bg), var(--panel-bg)), var(--bg); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); overflow: hidden; transition: border-color 0.2s, box-shadow 0.2s; }
+        .rf-banner.is-invalid { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(255, 90, 60, 0.18), 0 6px 18px rgba(0, 0, 0, 0.35); }
+        .rf-banner-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px 0; }
+        .rf-summary { flex: 1 1 auto; min-width: 0; color: var(--strong); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .rf-status { flex: 0 0 auto; padding: 2px 10px; border: 1px solid; border-radius: 999px; font-size: 12px; font-weight: 600; }
+        .rf-status.ok { color: var(--ok); }
+        .rf-status.bad { color: var(--danger); animation: rfShake 0.4s; }
+        .rf-status.pending { color: var(--muted); }
+        .rf-disclaimer { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 1px solid var(--input-border); border-radius: 50%; color: var(--accent); font: italic 600 12px Georgia, serif; cursor: help; }
+        .rf-disclaimer:hover, .rf-disclaimer:focus-visible { border-color: var(--accent); background: var(--accent-soft); outline: none; }
+        #rfSvg { display: block; box-sizing: content-box; width: 100%; height: auto; max-height: 220px; padding: 10px 0 6px; }
+        /* keep the pinned pane compact: long explanations scroll inside it */
+        #rfMsgs { max-height: 96px; overflow-y: auto; }
+        .rf-msgs { position: relative; margin: 2px 12px 10px; padding: 8px 12px; border: 1px solid var(--danger); border-radius: 6px; background: var(--bad-bg); color: var(--strong); font-size: 13px; }
+        .rf-msgs::before { content: ""; position: absolute; top: -7px; left: 28px; width: 12px; height: 12px; background: var(--bad-bg); border-left: 1px solid var(--danger); border-top: 1px solid var(--danger); transform: rotate(45deg); }
+        .rf-msgs.is-note { border-color: var(--input-border); background: var(--accent-faint); }
+        .rf-msgs.is-note::before { display: none; }
+        .rf-msgs ul { margin: 4px 0 0; padding-left: 18px; }
+        .rf-msgs li.note { color: var(--muted); }
+        .rf-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 10px; }
+        .rf-chip { padding: 2px 9px; border: 1px solid var(--input-border); border-radius: 999px; color: var(--muted); font-size: 12px; }
+        .rf-chip.on { border-color: var(--accent); background: var(--accent-soft); color: var(--strong); }
+        .rf-chip.miss { border-style: dashed; font-style: italic; }
+        .rf-validity { position: absolute; left: 40px; bottom: 8px; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+
+        .rfv-bgline { fill: none; stroke: var(--accent); stroke-width: 1.2; opacity: 0.09; }
+        .rfv-line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+        .q-pos .rfv-line, .q-pos .rfv-arrow { stroke: var(--qpos); fill: var(--qpos); }
+        .q-neg .rfv-line, .q-neg .rfv-arrow { stroke: var(--qneg); fill: var(--qneg); }
+        .q-0 .rfv-line, .q-0 .rfv-arrow { stroke: var(--q0); fill: var(--q0); }
+        .rfv-p .rfv-line { fill: none; }
+        .k-g .rfv-line { stroke: var(--qg); stroke-width: 1.8; }
+        .k-b .rfv-line { stroke-width: 4.5; }
+        .k-b .rfv-inner { fill: none; stroke: var(--rf-hole); stroke-width: 1.5; }
+        .k-nu .rfv-line { stroke-dasharray: 1 4; stroke-width: 1.8; }
+        .k-x .rfv-line { stroke: var(--muted); stroke-dasharray: 8 3 2 3; }
+        .is-missing .rfv-line { stroke-dasharray: 3 6; animation: rfGhost 1.6s ease-in-out infinite, rfMarch 0.9s linear infinite; }
+        .is-missing .rfv-inner { stroke-dasharray: 3 6; animation: rfMarch 0.9s linear infinite; }
+        .is-unconstrained .rfv-line { filter: drop-shadow(0 0 3px var(--warn)); }
+        .rfv-vertex { fill: var(--strong); }
+        .rfv-vertex.prod { fill: var(--accent); }
+        .rfv-vertex.bad { fill: var(--danger); animation: rfPulse 0.9s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+        .rfv-ring { fill: none; stroke: var(--accent); stroke-width: 1.2; opacity: 0.8; }
+        .rfv-ring.st { stroke-dasharray: 2 3; }
+        .rfv-cross { stroke: var(--accent); stroke-width: 1.2; opacity: 0.8; }
+        .rfv-ring-M { fill: none; stroke: var(--warn); stroke-width: 1.6; stroke-dasharray: 4 3; animation: rfSpin 4s linear infinite; transform-box: fill-box; transform-origin: center; }
+        .rfv-label { fill: var(--strong); font: 14px var(--font); paint-order: stroke; stroke: var(--rf-hole); stroke-width: 3px; stroke-linejoin: round; }
+        .rfv-label.miss { fill: var(--muted); font-style: italic; animation: rfGhost 1.6s ease-in-out infinite; }
+        .rfv-tag { font-size: 10px; fill: var(--muted); }
+        .rfv-tag.M { fill: var(--warn); font-weight: 700; }
+        .rfv-tag.res { fill: var(--warn); }
+        .rfv-res { fill: none; stroke: var(--warn); stroke-width: 12; stroke-linecap: round; opacity: 0.12; animation: rfBreathe 2.4s ease-in-out infinite; }
+        @keyframes rfBreathe { 0%, 100% { stroke-width: 8; opacity: 0.08; } 50% { stroke-width: 16; opacity: 0.18; } }
+        .rf-msgs li.warn { color: var(--warn); }
+
+        /* ---- particle picker ---- */
+        #DecayLevels select[id^="fPart"] { cursor: pointer; }
+        .rf-picker { position: fixed; z-index: 60; box-sizing: border-box; display: flex; flex-direction: column; width: min(560px, calc(100vw - 16px)); max-height: min(440px, calc(100vh - 16px)); padding: 10px; border: 1px solid var(--accent); border-radius: 8px; background: var(--bg); color: var(--text); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); animation: panelIn 0.15s ease-out both; }
+        .rf-picker[hidden] { display: none; }
+        .rf-pick-search { width: 100%; }
+        .rf-pick-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+        .rf-pick-tab { padding: 3px 10px; border: 1px solid var(--input-border); border-radius: 999px; background: transparent; color: var(--muted); font: 12.5px var(--font); cursor: pointer; }
+        .rf-pick-tab:hover, .rf-pick-tab:focus-visible { border-color: var(--accent); color: var(--strong); outline: none; }
+        .rf-pick-tab.active { border-color: var(--accent); background: var(--accent-soft); color: var(--strong); }
+        .rf-pick-body { overflow: auto; min-height: 0; }
+        .rf-pick-sec { margin: 8px 0 4px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; }
+        .rf-pick-sec:first-child { margin-top: 0; }
+        .rf-pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+        .rf-pick-grid.tpl { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+        .rf-pick-item { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 8px; border: 1px solid var(--input-border); border-radius: 6px; background: transparent; color: var(--strong); font-family: var(--font); text-align: left; cursor: pointer; }
+        .rf-pick-item:hover, .rf-pick-item:focus-visible { border-color: var(--accent); background: var(--accent-soft); outline: none; }
+        .rf-pick-item.current { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+        .rf-pick-item .n { font-size: 17px; line-height: 1.2; }
+        .rf-pick-item .s { color: var(--muted); font-size: 10.5px; }
+        .rf-pick-item .top { display: flex; align-self: stretch; align-items: baseline; justify-content: space-between; gap: 6px; }
+        .rf-pick-item .jpc { color: var(--muted); font-size: 11px; white-space: nowrap; }
+        .rf-pick-item.q-pos .n { color: var(--qpos); }
+        .rf-pick-item.q-neg .n { color: var(--qneg); }
+        .rf-pick-item.is-res { border-style: dashed; }
+        .rf-pick-item.is-res .s::after { content: " · resonance"; color: var(--warn); }
+        .rf-pick-item.tpl .n { font-size: 15px; }
+        .rf-pick-empty { padding: 12px 2px; color: var(--muted); font-size: 13px; }
+        .rf-pick-search[hidden], .rf-pick-tabs[hidden] { display: none; }
+        .rf-pick-item.custom { border-style: dashed; }
+        /* product selects mirror their m/M state (from SubmitReaction.html) */
+        #DecayLevels select:has(+ input[id*="mM"][state="1"]) { border: 2px solid #d9534f; box-shadow: inset 0 0 0 1px rgba(217, 83, 79, 0.45); background-color: rgba(217, 83, 79, 0.08); }
+        #DecayLevels select:has(+ input[id*="mM"][state="2"]) { border: 2px solid #8e44ad; box-shadow: inset 0 0 0 1px rgba(142, 68, 173, 0.45); background-color: rgba(142, 68, 173, 0.08); }
+        .rf-tri-menu { position: fixed; z-index: 70; min-width: 210px; padding: 4px; border: 1px solid var(--accent); border-radius: 6px; background: var(--bg); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }
+        .rf-tri-menu[hidden] { display: none; }
+        .rf-tri-head { padding: 4px 8px 6px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; }
+        .rf-tri-menu button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: none; border-radius: 4px; background: transparent; color: var(--text); font: 13px var(--font); text-align: left; cursor: pointer; }
+        .rf-tri-menu button:hover, .rf-tri-menu button:focus-visible { background: var(--accent-soft); color: var(--strong); outline: none; }
+        .rf-tri-menu button::before { content: ""; width: 10px; height: 10px; border-radius: 2px; border: 2px solid var(--c, var(--input-border)); }
+        .rf-tri-menu button.on { font-weight: 600; color: var(--strong); }
+        .rf-tri-menu button.on::after { content: "\2713"; margin-left: auto; color: var(--accent); }
+        .rfv-dot { fill: var(--strong); filter: drop-shadow(0 0 3px var(--accent)); }
+        .rfv-dot.solid { filter: none; stroke: var(--rf-hole); stroke-width: 1; }
+        .rfv-dot.q-pos { fill: var(--qpos); }
+        .rfv-dot.q-neg { fill: var(--qneg); }
+        .rfv-dot.q-0 { fill: var(--q0); }
+        /* baryons: hollow orb like their double-line tube */
+        .rfv-dot.k-b { fill: var(--rf-hole); stroke-width: 2.2; }
+        .rfv-dot.k-b.q-pos, .rfv-dot.miss.q-pos { stroke: var(--qpos); }
+        .rfv-dot.k-b.q-neg, .rfv-dot.miss.q-neg { stroke: var(--qneg); }
+        .rfv-dot.k-b.q-0, .rfv-dot.miss.q-0 { stroke: var(--q0); }
+        /* missing: dashed ghost ring, like the dashed line */
+        .rfv-dot.miss { fill: none; stroke: var(--strong); stroke-width: 1.4; stroke-dasharray: 2 2; }
+        .rfv-dot.unc { filter: drop-shadow(0 0 3px var(--warn)); }
+        .rfv-idx { fill: var(--accent); font: 700 11px var(--font); paint-order: stroke; stroke: var(--rf-hole); stroke-width: 3px; stroke-linejoin: round; }
+        .rfv-flash { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+        .rfv-empty { fill: var(--muted); font: 13px var(--font); }
+        @keyframes rfGhost { 0%, 100% { opacity: 0.9; } 50% { opacity: 0.25; } }
+        @keyframes rfMarch { to { stroke-dashoffset: -18; } }
+        @keyframes rfSpin { to { transform: rotate(360deg); } }
+        @keyframes rfPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.6); } }
+        @keyframes rfShake { 0%, 100% { transform: none; } 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+        @media (prefers-reduced-motion: reduce) { .rf-banner *, #DecayLevels input { animation: none !important; } }
+    </style>
+</head>
 <body>
         <script src="./js/jquery-3.3.1.min.js" type="text/javascript"></script>
 
-<br>
-Please fill out your reaction below:
-<br>
-<br>
-Use add/remove particle to add/remove a particle from the products side of the reaction.
-<br>
-Each product comes as a set of three objects:<br>
-1) the main selector where you can select the product.<br>
-2) a tri-state button to let you flag the particle as "m" (missing) or "M" (NOT Mass constrained) as desired.
-<br>3) a checkbox to indicate the product decays
-<br>
-<br>
-<div id="GlobalFlags">
-<!--&emsp; S (Extra Showers):<input id="SFlag" type="number" min="0" max="999" value="999" onchange="MakeConfigLines()">-->
-B (Beam Bunches):<input id="BFlag" type="number" min="0" max="5" value="1" onchange="MakeConfigLines()">&emsp;T (Extra Charged Tracks):<input id="TFlag" type="number" min="0" max="10" value="3" onchange="MakeConfigLines()">&emsp;F (Fit Type):<select id="FFlag" onchange="MakeConfigLines()">
-    <option value=0 >None</option>
-    <option value=1 >P4 </option>
-    <option value=2>Vertex</option>
-    <option value=3>Spacetime</option>
-    <option value=4 selected>P4 and Vertex</option>
-    <option value=5 >P4 and Spacetime</option>
-    </select>&emsp;U (unused tracks):<input id="UFlag" type="checkbox" onchange="MakeConfigLines()">
+<main class="rf-main">
+<h1 class="rf-title">Reaction builder</h1>
+<details class="rf-help">
+    <summary>How it works</summary>
+    <ol>
+        <li>Pick the initial particles, then use <b>add particle</b> / <b>remove particle</b> to edit the final-state products.</li>
+        <li>Each product has a selector and a checkbox to mark that it decays (which opens a decay line below).</li>
+        <li>Clicking a product opens a searchable picker (try <b>pi+</b>, <b>omega</b>, <b>lambda</b>). Ticking a product's decay box offers its common decays, or <b>Custom</b> for an empty decay you fill in yourself.</li>
+        <li>Right-click (or long-press) a product for a quick menu: <b style="color:#d9534f">Missing (m)</b>, <b style="color:#8e44ad">Not mass constrained (M)</b>, or toggle its decay.</li>
+        <li><b>Include in list of reactions</b> adds the generated line to the list; <b>Save list of reactions and exit</b> sends the list back to the submit form.</li>
+    </ol>
+</details>
+<section class="rf-banner" id="rfBanner" aria-label="Reaction diagram">
+    <div class="rf-banner-head">
+        <div class="rf-summary" id="rfSummary"></div>
+        <span class="rf-status pending" id="rfStatus">&hellip;</span>
+        <span class="rf-disclaimer" tabindex="0" role="note" aria-label="About these checks"
+              title="These checks are a quick sanity aid, not an exhaustive validation. They cover charge, baryon and lepton number, strangeness/charm, decay masses, the GlueX beam-energy threshold, and parity, C-parity and Bose symmetry for meson decays. They do not check isospin strictly, spin couplings, baryon parity, OZI rules or branching fractions. A reaction marked Forbidden can still be included and submitted.">i</span>
+    </div>
+    <svg id="rfSvg" viewBox="0 0 800 170" role="img" aria-labelledby="rfSummary"></svg>
+    <div class="rf-msgs" id="rfMsgs" hidden></div>
+    <div class="rf-chips" id="rfChips"></div>
+    <input id="rfValidity" class="rf-validity" tabindex="-1" aria-hidden="true">
+</section>
 
-</div>
-<br>
-Initial Particles -----> Final State Particles <input type="button" id="addDecayLineDecayfPart0_0" onclick="AddSelector(0,this);MakeConfigLines()" value="add particle"><input type="button" id="removeDecayLineDecayfPart0_0" onclick="RemoveSelector(0,this);MakeConfigLines()" value="remove particle"><!--addDecayLevel_0-->
+<section class="sub-panel">
+    <div class="panel-head"><h2 class="panel-title">Global flags</h2></div>
+    <div id="GlobalFlags" class="rf-flags">
+        <div class="field"><label for="BFlag">B (beam bunches)</label><input id="BFlag" type="number" min="0" max="5" value="4" onchange="MakeConfigLines()"></div>
+        <div class="field"><label for="TFlag">T (extra charged tracks)</label><input id="TFlag" type="number" min="0" max="10" value="3" onchange="MakeConfigLines()"></div>
+        <div class="field"><label for="SFlag">S (extra showers)</label><input id="SFlag" type="number" min="0" max="999" value="999" onchange="MakeConfigLines()"></div>
+        <div class="field"><label for="FFlag">F (fit type)</label><select id="FFlag" onchange="MakeConfigLines()">
+            <option value=0 >None</option>
+            <option value=1 >P4 </option>
+            <option value=2>Vertex</option>
+            <option value=3>Spacetime</option>
+            <option value=4 selected>P4 and Vertex</option>
+            <option value=5 >P4 and Spacetime</option>
+        </select></div>
+        <div class="field"><label for="UFlag">U (unused tracks)</label><input id="UFlag" type="checkbox" onchange="MakeConfigLines()"></div>
+    </div>
+</section>
 
-<div id='DecayLevels'>
+<section class="sub-panel">
+    <div class="panel-head"><h2 class="panel-title">Reaction</h2></div>
+    <div class="rf-bar">
+        <span>Initial particles <span class="rf-arrow">&rarr;</span> final-state particles</span>
+        <span class="rf-btns"><input type="button" class="btn" id="addDecayLineDecayfPart0_0" onclick="AddSelector(0,this);MakeConfigLines()" value="add particle"><input type="button" class="btn" id="removeDecayLineDecayfPart0_0" onclick="RemoveSelector(0,this);MakeConfigLines()" value="remove particle"></span>
+    </div>
+    <div id='DecayLevels'>
         <div id='DecayLevel_0'>
         <div id='DecayLineDecayfPart0_0'>
-                &emsp;<select id="iPart1_0" name="iPart1_0" class="selectStyle" onchange="MakeConfigLines()"></select><select id="iPart2_0" name="iPart2_0" class="selectStyle" onchange="MakeConfigLines()"></select><font size='30'>&rarr;</font>
+                <select id="iPart1_0" name="iPart1_0" class="selectStyle" onchange="MakeConfigLines()"></select><select id="iPart2_0" name="iPart2_0" class="selectStyle" onchange="MakeConfigLines()"></select><font size='30'>&rarr;</font>
         </div>
         </div>
         <hr>
-</div>
-<hr>
-<br>
-<!--<input type="button" onclick="MakeConfigLines()" value="Make">The line:-->
-<textarea id="output" style="margin: 0px; width: 290px; height: 157px;" readonly>
+    </div>
+</section>
+
+<section class="sub-panel">
+    <div class="panel-head"><h2 class="panel-title">Generated line</h2></div>
+    <textarea id="output" readonly aria-label="Generated reaction line">
 </textarea>
-<input type="button" onClick="WriteLinesJSON();MakeConfigLines();" value="Include in list of reactions">
-<input type="button" onClick="window.close()" value="Save list of reactions and exit"> 
-<br>
-<div id="collection"></div>
-<style>
-    .selectStyle {
-        font-size: 30px;
-    }
-</style>
+    <div class="rf-actions">
+        <input type="button" class="btn" onClick="WriteLinesJSON();MakeConfigLines();" value="Include in list of reactions">
+        <input type="button" class="act Submit" onClick="window.close()" value="Save list of reactions and exit">
+    </div>
+</section>
+
+<section class="sub-panel">
+    <div class="panel-head"><h2 class="panel-title">Reactions</h2></div>
+    <div id="collection"></div>
+</section>
+</main>
 
 <script>
     var ReactionsCount=1;
@@ -122,8 +352,30 @@ Initial Particles -----> Final State Particles <input type="button" id="addDecay
     PartArray.push({Particle:'D+', geantID: 190, pdgID: 411, sortID: 190});
     PartArray.push({Particle:'D*0', geantID: 191, pdgID: 423, sortID: 191});
     PartArray.push({Particle:'D*+', geantID: 192, pdgID: 413, sortID: 192});
-    PartArray.push({Particle:'Λc', geantID: 193, pdgID: 4122, sortID: 193});
+    PartArray.push({Particle:'Λc', geantID: 193, pdgID: 4122, sortID: 1193});
     PartArray.push({Particle:'D0 bar', geantID: 194, pdgID: -421, sortID: 194});
+
+    // appended so existing options keep their positions; IDs from halld_recon particleType.h
+    PartArray.push({Particle:'ω', geantID: 33, pdgID: 223, sortID: 33});
+    PartArray.push({Particle:'φ', geantID: 34, pdgID: 333, sortID: 34});
+    PartArray.push({Particle:'ρ⁺', geantID: 42, pdgID: 213, sortID: 42});
+    PartArray.push({Particle:'ρ⁻', geantID: 43, pdgID: -213, sortID: 43});
+    PartArray.push({Particle:'ρ⁰', geantID: 44, pdgID: 113, sortID: 44});
+    PartArray.push({Particle:'a₀(980)', geantID: 163, pdgID: 9000110, sortID: 163});
+    PartArray.push({Particle:'f₀(980)', geantID: 164, pdgID: 9010221, sortID: 164});
+    PartArray.push({Particle:'K*(892)⁰', geantID: 165, pdgID: 313, sortID: 165});
+    PartArray.push({Particle:'K*(892)⁺', geantID: 166, pdgID: 323, sortID: 166});
+    PartArray.push({Particle:'K*(892)⁻', geantID: 167, pdgID: -323, sortID: 167});
+    PartArray.push({Particle:'K̅*(892)⁰', geantID: 168, pdgID: -313, sortID: 168});
+    PartArray.push({Particle:'K₁(1400)⁺', geantID: 169, pdgID: 20323, sortID: 169});
+    PartArray.push({Particle:'K₁(1400)⁻', geantID: 170, pdgID: -20323, sortID: 170});
+    PartArray.push({Particle:'b₁(1235)⁺', geantID: 171, pdgID: 10213, sortID: 171});
+    PartArray.push({Particle:'Σ(1385)⁻', geantID: 172, pdgID: 3114, sortID: 1172});
+    PartArray.push({Particle:'Σ(1385)⁰', geantID: 173, pdgID: 3214, sortID: 1173});
+    PartArray.push({Particle:'Σ(1385)⁺', geantID: 174, pdgID: 3224, sortID: 1174});
+    PartArray.push({Particle:'Δ⁺⁺', geantID: 182, pdgID: 2224, sortID: 1182});
+    PartArray.push({Particle:'D-', geantID: 195, pdgID: -411, sortID: 195});
+    PartArray.push({Particle:'D*-', geantID: 196, pdgID: -413, sortID: 196});
 
 
     var DefDecayArray=[];
@@ -528,7 +780,7 @@ function RemoveSelector(level,parent)
         var BFlag_val=document.getElementById("BFlag").value
         var FFlag_val=document.getElementById("FFlag").value
         var TFlag_val=document.getElementById("TFlag").value
-        var SFlag_val=999 //document.getElementById("SFlag").value
+        var SFlag_val=document.getElementById("SFlag").value
 
         if(BFlag_val != "1" || FFlag_val != "4" || TFlag_val != "3" || SFlag_val != "999" || document.getElementById("UFlag").checked || MassConstrain.length!=0)
         {
@@ -727,6 +979,1210 @@ function RemoveSelector(level,parent)
       return ""
   }
 </script>
+<script>
+// halld_recon does not reconstruct resonances as intermediate particles: fold each decaying resonance's products into
+// its parent's product list and drop its decay line. Lines without a decaying resonance come out exactly as before.
+(function(){
+    // geantIDs flagged res in the diagram's PDG table
+    var RESONANCES={ 33:1, 34:1, 42:1, 43:1, 44:1, 163:1, 164:1, 165:1, 166:1, 167:1, 168:1, 169:1, 170:1, 171:1, 172:1, 173:1, 174:1, 182:1 };
+    function SortID(token)
+    {
+        var g=parseInt(String(token).replace(/^m/, ""), 10);
+        for(var i=0; i < PartArray.length; i++)
+            if(PartArray[i].geantID === g)
+                return PartArray[i].sortID;
+        return 1e9;
+    }
+    // decay-line divs in the order MakeConfigLines writes their lines
+    function DecayDivs()
+    {
+        var out=[], levels=document.getElementById("DecayLevels").children;
+        for(var i=0; i < levels.length; i++)
+        {
+            if(levels[i].tagName !== "DIV" || levels[i].id.split("_")[1] === "0")
+                continue;
+            var lines=levels[i].children;
+            for(var j=0; j < lines.length; j++)
+                if(lines[j].tagName === "DIV" && lines[j].children.length)
+                    out.push(lines[j]);
+        }
+        return out;
+    }
+    function Fold()
+    {
+        var out=document.getElementById("output"), text=out.value, rows=text.split("\n");
+        var divs=DecayDivs();
+        var main=null, decays=[], flagsIdx=-1;
+        rows.forEach(function(r, i){
+            var sp=r.indexOf(" ");
+            if(sp < 0) return;
+            var name=r.slice(0, sp), body=r.slice(sp + 1);
+            if(/:Flags$/.test(name)) { flagsIdx=i; return; }
+            var parts=body.split("__");
+            var rec={ idx:i, name:name, head:parts[0], prods:parts.length > 1 && parts[1] !== "" ? parts[1].split("_") : [], touched:false, removed:false };
+            if(/:Decay\d+$/.test(name)) decays.push(rec); else if(main === null) main=rec;
+        });
+        if(!main || decays.length !== divs.length)
+            return;
+        // parent line of each decay: the main line or another decay line
+        decays.forEach(function(d, k){
+            var m=/^DecayLineDecayfPart(\d+)_(\d+)$/.exec(divs[k].id);
+            var sel=m && document.getElementById("fPart" + m[1] + "_" + (parseInt(m[2], 10) - 1));
+            var holder=sel ? sel.parentNode : null;
+            var pk=holder ? divs.indexOf(holder) : -1;
+            d.parent=pk >= 0 ? decays[pk] : main;
+        });
+        var folded=[];
+        // deepest first, so nested resonances collapse before their parents move
+        for(var k=decays.length - 1; k >= 0; k--)
+        {
+            var d=decays[k];
+            if(!RESONANCES[parseInt(d.head, 10)] || !d.prods.length)
+                continue;
+            var at=d.parent.prods.indexOf(d.head);
+            if(at < 0)
+                continue;   // a missing (m) resonance keeps its decay line
+            Array.prototype.splice.apply(d.parent.prods, [at, 1].concat(d.prods));
+            d.parent.touched=true;
+            d.removed=true;
+            folded.push(d.head);
+        }
+        if(!folded.length)
+            return;
+        [main].concat(decays).forEach(function(r){
+            if(r.touched && !r.removed)
+            {
+                r.prods.sort(function(a, b){ return SortID(a) - SortID(b); });
+                rows[r.idx]=r.name + " " + r.head + "__" + r.prods.join("_");
+            }
+        });
+        var n=0;
+        decays.forEach(function(d){
+            if(d.removed) { rows[d.idx]=null; return; }
+            n++;
+            rows[d.idx]=rows[d.idx].replace(/:Decay\d+ /, ":Decay" + n + " ");
+        });
+        if(flagsIdx >= 0)
+        {
+            var sp=rows[flagsIdx].indexOf(" ");
+            var keep=rows[flagsIdx].slice(sp + 1).split("_").filter(function(t){ return !(t.charAt(0) === "M" && folded.indexOf(t.slice(1)) >= 0); });
+            rows[flagsIdx]=keep.length && keep[0] !== "" ? rows[flagsIdx].slice(0, sp + 1) + keep.join("_") : null;
+        }
+        var result=rows.filter(function(r){ return r !== null; }).join("\n");
+        // a dropped trailing Flags line leaves the main/decay block, which always ends in a newline
+        if(flagsIdx >= 0 && rows[flagsIdx] === null && result.slice(-1) !== "\n")
+            result+="\n";
+        out.value=result;
+    }
+    var original=MakeConfigLines;
+    MakeConfigLines=function(){
+        original.apply(this, arguments);
+        try { Fold(); } catch(e) { console.error(e); }
+    };
+})();
+</script>
+<script>
+// Reaction diagram + physics checks. Read-only view of the builder DOM: it never changes the builder or its output.
+(function(){
+    var NS="http://www.w3.org/2000/svg";
+    var BEAM_E=12.0; // GeV, GlueX photon endpoint
+    // keyed by geantID; masses in GeV (PDG 2024). null quantum number = not a definite eigenstate / unknown
+    var PDG={
+        0:   { k:"x" },
+        1:   { k:"g",  m:0 },
+        2:   { k:"l",  m:0.00051099895, q:1,  Le:-1 },
+        3:   { k:"l",  m:0.00051099895, q:-1, Le:1 },
+        4:   { k:"nu", m:0, Le:null, Lmu:null },
+        5:   { k:"l",  m:0.1056583755, q:1,  Lmu:-1 },
+        6:   { k:"l",  m:0.1056583755, q:-1, Lmu:1 },
+        7:   { k:"m",  m:0.1349768 },
+        8:   { k:"m",  m:0.13957039, q:1 },
+        9:   { k:"m",  m:0.13957039, q:-1 },
+        10:  { k:"m",  m:0.497611, S:null },
+        11:  { k:"m",  m:0.493677, q:1,  S:1 },
+        12:  { k:"m",  m:0.493677, q:-1, S:-1 },
+        13:  { k:"b",  m:0.93956542, B:1 },
+        14:  { k:"b",  m:0.93827209, q:1,  B:1 },
+        15:  { k:"b",  m:0.93827209, q:-1, B:-1 },
+        16:  { k:"m",  m:0.497611, S:null },
+        17:  { k:"m",  m:0.547862 },
+        18:  { k:"b",  m:1.115683, B:1, S:-1 },
+        19:  { k:"b",  m:1.18937,  q:1,  B:1, S:-1 },
+        20:  { k:"b",  m:1.192642, B:1, S:-1 },
+        21:  { k:"b",  m:1.197449, q:-1, B:1, S:-1 },
+        22:  { k:"b",  m:1.31486,  B:1, S:-2 },
+        23:  { k:"b",  m:1.32171,  q:-1, B:1, S:-2 },
+        24:  { k:"b",  m:1.67245,  q:-1, B:1, S:-3 },
+        25:  { k:"b",  m:0.93956542, B:-1 },
+        26:  { k:"b",  m:1.115683, B:-1, S:1 },
+        // Geant3 27/29 are the anti-Sigma- (charge -1, partner of Sigma+) and anti-Sigma+ (charge +1, partner of Sigma-)
+        27:  { k:"b",  m:1.18937,  q:-1, B:-1, S:1 },
+        28:  { k:"b",  m:1.192642, B:-1, S:1 },
+        29:  { k:"b",  m:1.197449, q:1,  B:-1, S:1 },
+        30:  { k:"b",  m:1.31486,  B:-1, S:2 },
+        31:  { k:"b",  m:1.32171,  q:1,  B:-1, S:2 },
+        32:  { k:"b",  m:1.67245,  q:1,  B:-1, S:3 },
+        35:  { k:"m",  m:0.95778 },
+        183: { k:"m",  m:3.0969 },
+        189: { k:"m",  m:1.86484, C:1 },
+        190: { k:"m",  m:1.86966, q:1, C:1 },
+        191: { k:"m",  m:2.00685, C:1 },
+        192: { k:"m",  m:2.01026, q:1, C:1 },
+        193: { k:"b",  m:2.28646, q:1, B:1, C:1 },
+        194: { k:"m",  m:1.86484, C:-1 },
+        195: { k:"m",  m:1.86966, q:-1, C:-1 },
+        196: { k:"m",  m:2.01026, q:-1, C:-1 },
+        33:  { k:"m",  m:0.78266, w:0.00868, res:1 },
+        34:  { k:"m",  m:1.019461, w:0.004249, res:1 },
+        // broad resonances (IsResonance in halld_recon); w = width in GeV
+        42:  { k:"m",  m:0.77526, w:0.149, q:1,  res:1 },
+        43:  { k:"m",  m:0.77526, w:0.149, q:-1, res:1 },
+        44:  { k:"m",  m:0.77526, w:0.149, res:1 },
+        163: { k:"m",  m:0.980, w:0.075, res:1 },
+        164: { k:"m",  m:0.990, w:0.070, res:1 },
+        165: { k:"m",  m:0.89555, w:0.047, S:1,  res:1 },
+        166: { k:"m",  m:0.89167, w:0.051, q:1,  S:1,  res:1 },
+        167: { k:"m",  m:0.89167, w:0.051, q:-1, S:-1, res:1 },
+        168: { k:"m",  m:0.89555, w:0.047, S:-1, res:1 },
+        169: { k:"m",  m:1.403, w:0.174, q:1,  S:1,  res:1 },
+        170: { k:"m",  m:1.403, w:0.174, q:-1, S:-1, res:1 },
+        171: { k:"m",  m:1.2295, w:0.142, q:1, res:1 },
+        172: { k:"b",  m:1.3872, w:0.0394, q:-1, B:1, S:-1, res:1 },
+        173: { k:"b",  m:1.3837, w:0.036, B:1, S:-1, res:1 },
+        174: { k:"b",  m:1.3828, w:0.036, q:1,  B:1, S:-1, res:1 },
+        182: { k:"b",  m:1.232, w:0.117, q:2, B:1, res:1 }
+    };
+    // [J, P, C] for bosons; C only for neutral self-conjugate states
+    var JPC={
+        1:[1,-1,-1], 7:[0,-1,1], 8:[0,-1], 9:[0,-1], 10:[0,-1], 11:[0,-1], 12:[0,-1], 16:[0,-1], 17:[0,-1,1], 35:[0,-1,1],
+        33:[1,-1,-1], 34:[1,-1,-1], 42:[1,-1], 43:[1,-1], 44:[1,-1,-1], 183:[1,-1,-1],
+        163:[0,1,1], 164:[0,1,1], 165:[1,-1], 166:[1,-1], 167:[1,-1], 168:[1,-1], 169:[1,1], 170:[1,1], 171:[1,1],
+        189:[0,-1], 190:[0,-1], 194:[0,-1], 195:[0,-1], 191:[1,-1], 192:[1,-1], 196:[1,-1]
+    };
+    // G-parity of non-strange mesons (photons have none, so EM decays with a photon are not G-checked)
+    var GPAR={ 7:-1, 8:-1, 9:-1, 17:1, 35:1, 33:-1, 34:-1, 42:1, 43:1, 44:1, 163:-1, 164:1, 171:1, 183:-1 };
+    // these only decay weakly, so P and C need not be conserved
+    var WEAK={ 5:1, 6:1, 8:1, 9:1, 10:1, 11:1, 12:1, 13:1, 16:1, 18:1, 19:1, 21:1, 22:1, 23:1, 24:1,
+               25:1, 26:1, 27:1, 29:1, 30:1, 31:1, 32:1, 189:1, 190:1, 193:1, 194:1, 195:1 };
+    window.RF_PDG=PDG;
+    // display-only J^P(C): bosons from JPC above; antibaryons have the opposite intrinsic parity
+    var FERMION_JP={ 2:[0.5], 3:[0.5], 4:[0.5], 5:[0.5], 6:[0.5], 13:[0.5,1], 14:[0.5,1], 18:[0.5,1], 19:[0.5,1], 20:[0.5,1], 21:[0.5,1], 22:[0.5,1], 23:[0.5,1],
+                     24:[1.5,1], 172:[1.5,1], 173:[1.5,1], 174:[1.5,1], 182:[1.5,1], 193:[0.5,1],
+                     15:[0.5,-1], 25:[0.5,-1], 26:[0.5,-1], 27:[0.5,-1], 28:[0.5,-1], 29:[0.5,-1], 30:[0.5,-1], 31:[0.5,-1], 32:[1.5,-1] };
+    window.RF_JPC_TEXT=function(g){
+        var v=JPC[g] || FERMION_JP[g];
+        if(!v)
+            return "";
+        function Sup(x) { return x === undefined ? "" : x > 0 ? "\u207A" : "\u207B"; }
+        return (v[0] === 0.5 ? "\u00BD" : v[0] === 1.5 ? "3/2" : String(v[0])) + Sup(v[1]) + Sup(v[2]);
+    };
+    var STABLE={ 1:1, 2:1, 3:1, 4:1, 14:1, 15:1 };
+    var CONSERVED=[["q","Charge"], ["B","Baryon number"], ["Le","Electron lepton number"], ["Lmu","Muon lepton number"]];
+    var FLAVOUR=[["S","Strangeness"], ["C","Charm"]];
+    var FIT_NAMES={ "0":"no fit", "1":"P4 fit", "2":"vertex fit", "3":"spacetime fit", "4":"P4 + vertex fit", "5":"P4 + spacetime fit" };
+    var reduceMotion=window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    function $(id) { return document.getElementById(id); }
+    function Info(g) { return PDG[g] || { k:"x" }; }
+    function QN(g, key)
+    {
+        var p=Info(g);
+        if(p.k === "x")
+            return null;
+        return p[key] === undefined ? 0 : p[key];
+    }
+    function Mass(g) { var m=Info(g).m; return m === undefined ? null : m; }
+    function Signed(n) { return n > 0 ? "+" + n : String(n); }
+
+    /* ---- read the builder ---- */
+    function ReadLine(div, level)
+    {
+        var kids=div.children, passed=false, out=[];
+        for(var i=0; i < kids.length; i++)
+        {
+            var k=kids[i];
+            if(k.tagName === "FONT") { passed=true; continue; }
+            if(!passed || k.tagName !== "SELECT")
+                continue;
+            var tri=kids[i + 1], chk=kids[i + 2];
+            var node={ gid:parseInt(k.value, 10), label:k.selectedIndex >= 0 ? k.options[k.selectedIndex].text.trim() : "?",
+                       flag:(tri && tri.tagName === "INPUT" && tri.type === "button") ? tri.value : "", decaying:false, decays:[] };
+            if(chk && chk.type === "checkbox" && chk.checked)
+            {
+                node.decaying=true;
+                var line=$("DecayLine" + chk.id.split("_")[0] + "_" + (level + 1));
+                if(line && line.children.length)
+                    node.decays=ReadLine(line, level + 1);
+            }
+            out.push(node);
+        }
+        return out;
+    }
+    function ReadReaction()
+    {
+        var line0=$("DecayLineDecayfPart0_0");
+        if(!line0)
+            return null;
+        function P(s) { return { gid:parseInt(s.value, 10), label:s.selectedIndex >= 0 ? s.options[s.selectedIndex].text.trim() : "?", decays:[] }; }
+        return { init:[P($("iPart1_0")), P($("iPart2_0"))], products:ReadLine(line0, 0) };
+    }
+
+    /* ---- physics checks ---- */
+    function Conserve(ins, outs, keys, where, errs)
+    {
+        keys.forEach(function(k){
+            var a=0, b=0, skip=false;
+            ins.forEach(function(p){ var v=QN(p.gid, k[0]); if(v === null) skip=true; else a+=v; });
+            outs.forEach(function(p){ var v=QN(p.gid, k[0]); if(v === null) skip=true; else b+=v; });
+            if(!skip && a !== b)
+                errs.push(k[1] + " is not conserved " + where + " (" + Signed(a) + " \u2192 " + Signed(b) + ").");
+        });
+    }
+    function HasKind(list, kind) { return list.some(function(p){ return Info(p.gid).k === kind; }); }
+    function SumMass(list)
+    {
+        var s=0;
+        for(var i=0; i < list.length; i++)
+        {
+            var m=Mass(list[i].gid);
+            if(m === null) return null;
+            s+=m;
+        }
+        return s;
+    }
+    function JP(q) { return q[0] + (q[1] > 0 ? "\u207A" : "\u207B"); }
+    // strong/EM decays of bosons: parity, Bose symmetry and C-parity (weak decays are exempt); G-parity only warns
+    function SymmetryChecks(n, flavourChange, errs, warns)
+    {
+        var pq=JPC[n.gid];
+        if(!pq || WEAK[n.gid] || flavourChange || HasKind(n.decays, "l") || HasKind(n.decays, "nu"))
+            return;
+        var names=n.decays.map(function(d){ return d.label; }).join(" ");
+        if(n.decays.length === 2)
+        {
+            var a=JPC[n.decays[0].gid], b=JPC[n.decays[1].gid];
+            if(a && b && a[0] === 0 && b[0] === 0)
+            {
+                // two spin-0 daughters: angular momentum forces L = J, so P(final) = P1 P2 (-1)^J
+                var L=pq[0], Pf=a[1] * b[1] * (L % 2 ? -1 : 1);
+                if(Pf !== pq[1])
+                    errs.push(n.label + " (" + JP(pq) + ") \u2192 " + names + " violates parity: two spin-0 particles with L = " + L
+                        + " have P = " + (Pf > 0 ? "+1" : "\u22121") + ", and strong/electromagnetic decays conserve P.");
+                if(n.decays[0].gid === n.decays[1].gid && L % 2 === 1)
+                    errs.push(n.label + " \u2192 " + names + " is forbidden by Bose symmetry: identical spin-0 bosons need even L, but J = " + L + " requires L = " + L + ".");
+            }
+        }
+        var allC=n.decays.every(function(d){ return JPC[d.gid] && JPC[d.gid][2] !== undefined; });
+        if(pq[2] !== undefined && allC)
+        {
+            var Cf=n.decays.reduce(function(c, d){ return c * JPC[d.gid][2]; }, 1);
+            if(Cf !== pq[2])
+            {
+                var landau=(pq[0] === 1 && n.decays.length === 2 && n.decays[0].gid === 1 && n.decays[1].gid === 1);
+                errs.push(n.label + " \u2192 " + names + " violates C-parity (C = " + (pq[2] > 0 ? "+1" : "\u22121") + " \u2192 " + (Cf > 0 ? "+1" : "\u22121") + ")"
+                    + (landau ? "; Landau\u2013Yang also forbids spin 1 \u2192 \u03B3\u03B3" : "") + ".");
+            }
+        }
+        // G-parity holds only up to isospin breaking (e.g. omega -> pi+ pi-, eta -> 3pi happen), so this only warns
+        var gp=GPAR[n.gid];
+        if(gp !== undefined && n.decays.every(function(d){ return GPAR[d.gid] !== undefined; }))
+        {
+            var Gf=n.decays.reduce(function(g, d){ return g * GPAR[d.gid]; }, 1);
+            if(Gf !== gp)
+                warns.push(n.label + " \u2192 " + names + " changes G-parity (" + (gp > 0 ? "+1" : "\u22121") + " \u2192 " + (Gf > 0 ? "+1" : "\u22121")
+                    + "): it violates isospin, so expect it to be strongly suppressed.");
+        }
+    }
+    function Check(rx)
+    {
+        var errs=[], notes=[], warns=[], resNames=[], undecayedRes=[], incomplete=false, prodBad=false, missing=0;
+
+        var before=errs.length;
+        if(rx.products.length === 0)
+        {
+            errs.push("The reaction has no final-state particles.");
+        }
+        else
+        {
+            var everything=rx.init.concat(rx.products);
+            if(HasKind(everything, "x"))
+                notes.push("X is unspecified, so conservation laws are not checked at the production vertex.");
+            else if(HasKind(everything, "nu"))
+                notes.push("\u03BD has unspecified flavour, so lepton numbers are not checked at the production vertex.");
+            Conserve(rx.init, rx.products, CONSERVED.concat(FLAVOUR), "at the production vertex", errs);
+
+            var ids=rx.init.map(function(p){ return p.gid; }).sort().join(",");
+            if(ids === "1,14")
+            {
+                var mp=PDG[14].m, wMax=Math.sqrt(mp * mp + 2 * mp * BEAM_E), need=SumMass(rx.products);
+                if(need !== null && need > wMax)
+                    errs.push("Needs W \u2265 " + need.toFixed(2) + " GeV, but a " + BEAM_E + " GeV photon on a proton only reaches W = " + wMax.toFixed(2) + " GeV.");
+            }
+        }
+        prodBad=errs.length > before;
+
+        function Decays(list)
+        {
+            list.forEach(function(n){
+                if(n.flag === "m")
+                    missing++;
+                if(Info(n.gid).res && n.decaying && resNames.indexOf(n.label) < 0)
+                    resNames.push(n.label);
+                // a missing resonance is fine without a decay
+                if(Info(n.gid).res && !n.decaying && n.flag !== "m" && undecayedRes.indexOf(n.label) < 0)
+                    undecayedRes.push(n.label);
+                if(!n.decaying)
+                    return;
+                var where="in the " + n.label + " decay", start=errs.length;
+                if(STABLE[n.gid])
+                    errs.push(n.label + " is stable and cannot decay.");
+                if(n.decays.length === 0)
+                {
+                    incomplete=true;
+                    notes.push(n.label + " is marked as decaying but has no decay products yet.");
+                }
+                else if(n.decays.length === 1)
+                {
+                    errs.push(n.label + " cannot decay into a single particle.");
+                }
+                if(n.decays.length > 0 && !HasKind([n].concat(n.decays), "x"))
+                {
+                    Conserve([n], n.decays, HasKind([n].concat(n.decays), "nu") ? CONSERVED.slice(0, 2) : CONSERVED, where, errs);
+                    var flavourChange=false;
+                    FLAVOUR.forEach(function(f){
+                        var a=QN(n.gid, f[0]), b=0, skip=(a === null);
+                        n.decays.forEach(function(d){ var v=QN(d.gid, f[0]); if(v === null) skip=true; else b+=v; });
+                        if(!skip && b !== a)
+                            flavourChange=true;
+                        if(!skip && Math.abs(b - a) > 1)
+                            errs.push(f[1] + " changes by " + Math.abs(b - a) + " " + where + " (weak decays change it by at most 1).");
+                    });
+                    var mParent=Mass(n.gid), mKids=SumMass(n.decays), width=Info(n.gid).w || 0;
+                    if(mParent !== null && mKids !== null && mParent + 2 * width + 1e-6 < mKids)
+                        errs.push(n.label + " (" + mParent.toFixed(3) + " GeV" + (width ? ", \u0393 = " + (width * 1000).toFixed(0) + " MeV" : "") + ") is too light for its decay products (" + mKids.toFixed(3) + " GeV).");
+                    SymmetryChecks(n, flavourChange, errs, warns);
+                }
+                n.bad=errs.length > start;
+                Decays(n.decays);
+            });
+        }
+        Decays(rx.products);
+        if(missing > 1)
+            errs.push("More than one missing (m) particle is flagged.");
+        if(resNames.length)
+            warns.push(resNames.join(", ") + (resNames.length === 1 ? " is a resonance" : " are resonances")
+                + ": halld_recon does not reconstruct these as intermediate particles, so their decay products are folded into the parent in the generated line.");
+        if(undecayedRes.length)
+            warns.push(undecayedRes.join(", ") + (undecayedRes.length === 1 ? " is a resonance with no decay" : " are resonances with no decay")
+                + ": give " + (undecayedRes.length === 1 ? "it" : "them") + " a decay, since halld_recon cannot detect a resonance directly.");
+        return { errs:errs, notes:notes, warns:warns, incomplete:incomplete, prodBad:prodBad, missing:missing };
+    }
+
+    /* ---- drawing ---- */
+    function S(tag, attrs, parent)
+    {
+        var e=document.createElementNS(NS, tag);
+        for(var k in attrs)
+            e.setAttribute(k, attrs[k]);
+        if(parent)
+            parent.appendChild(e);
+        return e;
+    }
+    function Wavy(x1, y1, x2, y2)
+    {
+        var dx=x2 - x1, dy=y2 - y1, L=Math.hypot(dx, dy) || 1, nx=-dy / L, ny=dx / L;
+        var waves=Math.max(2, Math.round(L / 14)), steps=Math.ceil(L / 2), d="M" + x1.toFixed(1) + " " + y1.toFixed(1);
+        for(var i=1; i <= steps; i++)
+        {
+            var t=i / steps, a=Math.sin(t * waves * 2 * Math.PI) * 4;
+            d+=" L" + (x1 + dx * t + nx * a).toFixed(1) + " " + (y1 + dy * t + ny * a).toFixed(1);
+        }
+        return d;
+    }
+    function ChargeClass(g)
+    {
+        var q=QN(g, "q");
+        return q > 0 ? "q-pos" : q < 0 ? "q-neg" : "q-0";
+    }
+
+    function BuildBackdrop(svg, W, H)
+    {
+        var defs=S("defs", {}, svg);
+        var pat=S("pattern", { id:"rfvBackdrop", width:220, height:140, patternUnits:"userSpaceOnUse" }, defs);
+        // little Feynman sketches: e+e- -> gamma -> q qbar, and a gluon-ish loop
+        S("path", { "class":"rfv-bgline", d:"M10 20 L50 60 L10 100" }, pat);
+        S("path", { "class":"rfv-bgline", d:Wavy(50, 60, 110, 60) }, pat);
+        S("path", { "class":"rfv-bgline", d:"M150 20 L110 60 L150 100" }, pat);
+        S("circle", { "class":"rfv-bgline", cx:185, cy:118, r:12 }, pat);
+        S("path", { "class":"rfv-bgline", d:"M160 118 L173 118 M197 118 L215 118" }, pat);
+        S("circle", { "class":"rfv-bgline", cx:50, cy:60, r:2 }, pat);
+        S("circle", { "class":"rfv-bgline", cx:110, cy:60, r:2 }, pat);
+        if(!reduceMotion)
+            S("animateTransform", { attributeName:"patternTransform", type:"translate", from:"0 0", to:"220 140", dur:"60s", repeatCount:"indefinite" }, pat);
+        S("rect", { x:0, y:0, width:W, height:H, fill:"url(#rfvBackdrop)" }, svg);
+    }
+
+    var lastKey=null, lastErrs=[];
+    function Render()
+    {
+        var rx=ReadReaction();
+        if(!rx)
+            return;
+        var F=$("FFlag").value, B=parseInt($("BFlag").value, 10) || 0, T=$("TFlag").value, SH=$("SFlag").value, U=$("UFlag").checked;
+        var key=JSON.stringify([rx, F, B, T, SH, U]);
+        if(key === lastKey)
+            return;
+        lastKey=key;
+
+        var res=Check(rx);
+        lastErrs=res.errs;
+
+        // layout: one column per decay depth, one row per final-state leaf
+        var slot=0, maxD=1;
+        function Walk(n, d)
+        {
+            n.depth=d;
+            if(d > maxD) maxD=d;
+            if(n.decays.length)
+            {
+                n.decays.forEach(function(c){ Walk(c, d + 1); });
+                n.slot=(n.decays[0].slot + n.decays[n.decays.length - 1].slot) / 2;
+            }
+            else
+            {
+                n.slot=slot++;
+            }
+        }
+        rx.products.forEach(function(p){ Walk(p, 1); });
+        // fit the viewBox to the product rows and the incoming legs, which reach SPREAD above/below the vertex
+        var rows=Math.max(slot, 1), rowH=30, pad=26, SPREAD=48, W=800;
+        var vy0=rx.products.length ? (rx.products[0].slot + rx.products[rx.products.length - 1].slot + 1) * rowH / 2 : rows * rowH / 2;
+        var top=pad + Math.max(0, SPREAD - vy0), H=top + Math.max(rows * rowH, vy0 + SPREAD) + pad;
+        var xIn=90, xV=260, colW=(W - 130 - xV) / maxD;
+        function Y(s) { return top + (s + 0.5) * rowH; }
+        var vy=rx.products.length ? (Y(rx.products[0].slot) + Y(rx.products[rx.products.length - 1].slot)) / 2 : H / 2;
+        var seg=0.8, cycle=(maxD + 1) * seg + 1.0;
+
+        var svg=$("rfSvg");
+        while(svg.firstChild)
+            svg.removeChild(svg.firstChild);
+        svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+        BuildBackdrop(svg, W, H);
+        var gLines=S("g", {}, svg), gVerts=S("g", {}, svg), gDots=S("g", {}, svg), gLabels=S("g", {}, svg);
+
+        function Dot(d, depth, missing, p)
+        {
+            if(reduceMotion)
+                return;
+            var a=Math.max(depth * seg / cycle, 0.002), b=(depth + 1) * seg / cycle, mid=(a + b) / 2;
+            // photons keep the glowing white sphere; everything else gets a solid marker in its charge colour
+            var kind=p ? Info(p.gid).k : "g";
+            var cls=(kind === "g" ? "rfv-dot" : "rfv-dot solid k-" + kind + " " + ChargeClass(p.gid)) + (missing ? " miss" : "") + (p && p.flag === "M" ? " unc" : "");
+            var c=S("circle", { r:(kind === "b" ? 4.6 : kind === "l" || kind === "nu" ? 2.8 : 3.4) + (missing ? 0.8 : 0), "class":cls, opacity:0 }, gDots);
+            S("animateMotion", { dur:cycle + "s", repeatCount:"indefinite", path:d, keyPoints:"0;0;1;1", keyTimes:"0;" + a + ";" + b + ";1", calcMode:"linear" }, c);
+            S("animate", { attributeName:"opacity", dur:cycle + "s", repeatCount:"indefinite",
+                           values:missing ? "0;0;1;0;0;0" : "0;0;1;1;0;0",
+                           keyTimes:"0;" + a + ";" + (a + 0.004) + ";" + (missing ? mid : b - 0.004) + ";" + b + ";1" }, c);
+        }
+        function Flash(x, y, depth)
+        {
+            if(reduceMotion)
+                return;
+            var t=Math.min((depth + 1) * seg / cycle, 0.97);
+            var c=S("circle", { cx:x, cy:y, r:4, "class":"rfv-flash", opacity:0 }, gVerts);
+            var times="0;" + t + ";" + (t + 0.004) + ";" + Math.min(t + 0.12, 0.999) + ";1";
+            S("animate", { attributeName:"opacity", dur:cycle + "s", repeatCount:"indefinite", values:"0;0;0.9;0;0", keyTimes:times }, c);
+            S("animate", { attributeName:"r", dur:cycle + "s", repeatCount:"indefinite", values:"4;4;4;18;18", keyTimes:times }, c);
+        }
+        function Particle(p, x1, y1, x2, y2, depth, opts)
+        {
+            opts=opts || {};
+            var kind=Info(p.gid).k;
+            var g=S("g", { "class":"rfv-p k-" + kind + " " + ChargeClass(p.gid) + (p.flag === "m" ? " is-missing" : "") + (p.flag === "M" ? " is-unconstrained" : "") }, gLines);
+            var m=Mass(p.gid);
+            var tip=S("title", {}, g);
+            tip.textContent=p.label + (m !== null ? "  \u00B7  m = " + (m * 1000).toFixed(m < 0.01 ? 3 : 1) + " MeV" : "") + (QN(p.gid, "q") !== null ? "  \u00B7  q = " + Signed(QN(p.gid, "q")) : "")
+                + (p.flag === "m" ? "  \u00B7  missing" : p.flag === "M" ? "  \u00B7  not mass-constrained" : "");
+            var d=kind === "g" ? Wavy(x1, y1, x2, y2) : "M" + x1.toFixed(1) + " " + y1.toFixed(1) + " L" + x2.toFixed(1) + " " + y2.toFixed(1);
+            if(Info(p.gid).res)
+                S("path", { "class":"rfv-res", d:d }, g);
+            S("path", { "class":"rfv-line", d:d }, g);
+            if(kind === "b")
+                S("path", { "class":"rfv-inner", d:d }, g);
+            if(kind === "l")
+            {
+                // fermion-flow arrow; antileptons point backwards
+                var ang=Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI + (QN(p.gid, "q") > 0 ? 180 : 0);
+                S("path", { "class":"rfv-arrow", d:"M-5 -4 L5 0 L-5 4 Z", transform:"translate(" + ((x1 + x2) / 2).toFixed(1) + " " + ((y1 + y2) / 2).toFixed(1) + ") rotate(" + ang.toFixed(1) + ")" }, g);
+            }
+            Dot(d, depth, p.flag === "m", p);
+
+            var t;
+            if(opts.incoming)
+                t=S("text", { x:x1 - 10, y:y1 + 5, "text-anchor":"end", "class":"rfv-label" }, gLabels);
+            else if(opts.intermediate)
+                t=S("text", { x:((x1 + x2) / 2).toFixed(1), y:(Math.min(y1, y2) + Math.abs(y2 - y1) / 2 - 9).toFixed(1), "text-anchor":"middle", "class":"rfv-label" }, gLabels);
+            else
+                t=S("text", { x:x2 + 9, y:y2 + 5, "class":"rfv-label" }, gLabels);
+            t.appendChild(document.createTextNode(p.label));
+            if(p.flag === "m" || p.flag === "M")
+                S("tspan", { "class":"rfv-tag" + (p.flag === "M" ? " M" : ""), dx:4 }, t).textContent=p.flag === "m" ? "missing" : "M";
+            if(Info(p.gid).res)
+                S("tspan", { "class":"rfv-tag res", dx:4 }, t).textContent="res";
+            if(p.flag === "m")
+                t.classList.add("miss");
+            return d;
+        }
+        function Vertex(x, y, opts)
+        {
+            var hasP4=(F === "1" || F === "4" || F === "5"), hasVtx=(F !== "0" && F !== "1"), st=(F === "3" || F === "5");
+            if(hasVtx)
+            {
+                S("path", { "class":"rfv-cross", d:"M" + (x - 12) + " " + y + " H" + (x + 12) + " M" + x + " " + (y - 12) + " V" + (y + 12) }, gVerts);
+                if(st)
+                    S("circle", { "class":"rfv-ring st", cx:x, cy:y, r:13 }, gVerts);
+            }
+            if(hasP4)
+                S("circle", { "class":"rfv-ring", cx:x, cy:y, r:8.5 }, gVerts);
+            if(opts.unconstrained)
+                S("circle", { "class":"rfv-ring-M", cx:x, cy:y, r:11 }, gVerts);
+            S("circle", { "class":"rfv-vertex" + (opts.prod ? " prod" : "") + (opts.bad ? " bad" : ""), cx:x, cy:y, r:opts.prod ? 6.5 : 4.5 }, gVerts);
+            Flash(x, y, opts.depth);
+        }
+
+        // incoming particles
+        var spread=SPREAD;
+        var inY=[vy - spread, vy + spread];
+        rx.init.forEach(function(p, i){
+            Particle(p, xIn, inY[i], xV, vy, 0, { incoming:true });
+        });
+        Vertex(xV, vy, { prod:true, bad:res.prodBad, depth:0 });
+
+        // numbered in the same order as the chips' decay badges
+        var decayNum=0;
+        function Draw(list, px, py)
+        {
+            list.forEach(function(n){
+                var x2=xV + n.depth * colW, y2=Y(n.slot);
+                if(n.decaying)
+                {
+                    Particle(n, px, py, x2, y2, n.depth, { intermediate:true });
+                    Vertex(x2, y2, { bad:n.bad, unconstrained:n.flag === "M", depth:n.depth });
+                    S("text", { x:x2 - 9, y:y2 - 9, "text-anchor":"end", "class":"rfv-idx" }, gLabels).textContent=String(++decayNum);
+                    if(n.decays.length === 0)
+                        S("text", { x:x2 + 10, y:y2 + 5, "class":"rfv-empty" }, gLabels).textContent="\u2192 ?";
+                    Draw(n.decays, x2, y2);
+                }
+                else
+                {
+                    Particle(n, px, py, x2, y2, n.depth, {});
+                }
+            });
+        }
+        Draw(rx.products, xV, vy);
+        if(rx.products.length === 0)
+            S("text", { x:xV + 20, y:vy + 5, "class":"rfv-empty" }, gLabels).textContent="add final-state particles below";
+
+        // header summary + status
+        function Txt(list)
+        {
+            return list.map(function(n){
+                var s=n.label + (n.flag ? "(" + n.flag + ")" : "");
+                if(n.decaying)
+                    s+=" (\u2192 " + (n.decays.length ? Txt(n.decays) : "?") + ")";
+                return s;
+            }).join(" ");
+        }
+        $("rfSummary").textContent=rx.init.map(function(p){ return p.label; }).join(" ") + " \u2192 " + (rx.products.length ? Txt(rx.products) : "?");
+        var status=$("rfStatus");
+        if(res.errs.length)
+        {
+            status.className="rf-status bad";
+            status.textContent="Forbidden";
+        }
+        else if(res.incomplete)
+        {
+            status.className="rf-status pending";
+            status.textContent="Incomplete";
+        }
+        else
+        {
+            status.className="rf-status ok";
+            status.textContent="Allowed";
+        }
+
+        // messages, styled like a form-validation bubble
+        var box=$("rfMsgs");
+        box.innerHTML="";
+        if(res.errs.length || res.notes.length || res.warns.length)
+        {
+            box.hidden=false;
+            box.className="rf-msgs" + (res.errs.length ? "" : " is-note");
+            if(res.errs.length)
+            {
+                var head=document.createElement("strong");
+                head.textContent="This reaction looks forbidden:";
+                box.appendChild(head);
+            }
+            var ul=document.createElement("ul");
+            res.errs.forEach(function(e){ var li=document.createElement("li"); li.textContent=e; ul.appendChild(li); });
+            res.warns.forEach(function(e){ var li=document.createElement("li"); li.className="warn"; li.textContent=e; ul.appendChild(li); });
+            res.notes.forEach(function(e){ var li=document.createElement("li"); li.className="note"; li.textContent=e; ul.appendChild(li); });
+            box.appendChild(ul);
+        }
+        else
+        {
+            box.hidden=true;
+        }
+        $("rfBanner").classList.toggle("is-invalid", res.errs.length > 0);
+        $("output").classList.toggle("is-invalid", res.errs.length > 0);
+        $("rfValidity").setCustomValidity(res.errs.length ? "This reaction looks forbidden: " + res.errs[0] : "");
+
+        // flag chips, and highlight non-default flags in the form
+        var chips=$("rfChips");
+        chips.innerHTML="";
+        function Chip(text, on, extra)
+        {
+            var c=document.createElement("span");
+            c.className="rf-chip" + (on ? " on" : "") + (extra ? " " + extra : "");
+            c.textContent=text;
+            chips.appendChild(c);
+        }
+        // highlighted when changed from the page's own default
+        function Changed(id) { var el=$(id); return el.type === "checkbox" ? el.checked !== el.defaultChecked : el.tagName === "SELECT" ? !el.options[el.selectedIndex].defaultSelected : el.value !== el.defaultValue; }
+        Chip("F: " + (FIT_NAMES[F] || F), Changed("FFlag"));
+        Chip("B: " + B + " beam bunch" + (B === 1 ? "" : "es"), Changed("BFlag"));
+        Chip("T: \u2264 " + T + " extra tracks", Changed("TFlag"));
+        Chip("S: \u2264 " + SH + " extra showers", Changed("SFlag"));
+        Chip("U: unused tracks " + (U ? "kept" : "off"), Changed("UFlag"));
+        if(res.missing)
+            Chip(res.missing + " missing", res.missing > 1, "miss");
+        ["BFlag", "TFlag", "SFlag", "FFlag", "UFlag"].forEach(function(id){
+            var field=$(id).closest(".field");
+            if(field)
+                field.classList.toggle("is-set", Changed(id));
+        });
+    }
+
+    var queued=false;
+    function Schedule()
+    {
+        if(queued)
+            return;
+        queued=true;
+        // setTimeout rather than requestAnimationFrame: rAF never fires while the popup is in the background
+        setTimeout(function(){
+            queued=false;
+            try { Render(); } catch(e) { console.error(e); }
+        }, 0);
+    }
+    ["change", "click", "input"].forEach(function(ev){ document.addEventListener(ev, Schedule); });
+    new MutationObserver(Schedule).observe($("DecayLevels"), { childList:true, subtree:true });
+    window.addEventListener("load", Schedule);
+    Schedule();
+
+    // like an invalid form field: show the browser's validation bubble when the line is added anyway
+    var include=[].slice.call(document.querySelectorAll("input[type=button]")).filter(function(b){ return b.value === "Include in list of reactions"; })[0];
+    if(include)
+    {
+        include.addEventListener("click", function(){
+            if(lastErrs.length)
+                $("rfValidity").reportValidity();
+        });
+    }
+})();
+</script>
+<script>
+// Particle picker + decay templates. The product <select>s stay the source of truth: picks just set their value
+// (and use the existing add-particle buttons / decay checkboxes), so the generated lines come from the original code.
+(function(){
+    function $(id) { return document.getElementById(id); }
+    var TABS=[["common", "Common"], ["lep", "\u03B3 & leptons"], ["meson", "Mesons"], ["baryon", "Baryons"], ["anti", "Antibaryons"],
+              ["res", "Resonances"], ["heavy", "Charm & J/\u03C8"], ["decays", "Decays"]];
+    var COMMON=[1, 14, 13, 8, 9, 7, 11, 12, 16, 17, 35, 33, 34, 18, 20, 2, 3, 0];
+    // geantID -> [category, search aliases]
+    var META={
+        0:["meson", "x unknown anything other"], 1:["lep", "gamma photon g"], 2:["lep", "e+ positron ep"], 3:["lep", "e- electron em"],
+        4:["lep", "nu neutrino"], 5:["lep", "mu+ muon mup"], 6:["lep", "mu- muon mum"],
+        7:["meson", "pi0 pion pizero"], 8:["meson", "pi+ pip piplus pion"], 9:["meson", "pi- pim piminus pion"],
+        10:["meson", "kl klong k0l kaon"], 11:["meson", "k+ kp kplus kaon"], 12:["meson", "k- km kminus kaon"],
+        16:["meson", "ks kshort k0s kaon"], 17:["meson", "eta"], 35:["meson", "etaprime eta' etap"],
+        33:["res", "omega w omega782"], 34:["res", "phi phi1020"],
+        13:["baryon", "n neutron"], 14:["baryon", "p proton prot"], 18:["baryon", "lambda lamb l0"], 19:["baryon", "sigma+ sigp"],
+        20:["baryon", "sigma0 sig0"], 21:["baryon", "sigma- sigm"], 22:["baryon", "xi0 cascade"], 23:["baryon", "xi- xim cascade"],
+        24:["baryon", "omega- omegam omegaminus"],
+        15:["anti", "pbar antiproton anti-p"], 25:["anti", "nbar antineutron"], 26:["anti", "lambdabar antilambda lbar"],
+        27:["anti", "antisigma- sigmabar"], 28:["anti", "antisigma0 sigma0bar"], 29:["anti", "antisigma+ sigmabar"],
+        30:["anti", "antixi0 xibar"], 31:["anti", "antixi+ xibar"], 32:["anti", "antiomega+ omegabar"],
+        42:["res", "rho+ rhop rho770"], 43:["res", "rho- rhom rho770"], 44:["res", "rho0 rho rho770"],
+        163:["res", "a0 a0(980)"], 164:["res", "f0 f0(980) sigma"], 165:["res", "k*0 kstar0 kstar k892"], 166:["res", "k*+ kstar+ kstar k892"],
+        167:["res", "k*- kstar- kstar k892"], 168:["res", "antik*0 kstar0bar kstar k892"], 169:["res", "k1+ k1(1400)"], 170:["res", "k1- k1(1400)"],
+        171:["res", "b1+ b1(1235)"], 172:["res", "sigma(1385)- sigma* sigmastar"], 173:["res", "sigma(1385)0 sigma* sigmastar"],
+        174:["res", "sigma(1385)+ sigma* sigmastar"], 182:["res", "delta++ deltapp delta1232"],
+        183:["heavy", "jpsi j/psi psi charmonium"], 189:["heavy", "d0 dzero charm"], 190:["heavy", "d+ dplus charm"], 191:["heavy", "d*0 dstar0 charm"],
+        192:["heavy", "d*+ dstar+ charm"], 193:["heavy", "lambdac lambda_c charm"], 194:["heavy", "d0bar antid0 charm"],
+        195:["heavy", "d- dminus charm"], 196:["heavy", "d*- dstar- charm"]
+    };
+    // [parent, daughters]: one-click decays
+    var TEMPLATES=[
+        [7, [1, 1]], [17, [1, 1]], [17, [8, 9, 7]], [17, [7, 7, 7]], [35, [8, 9, 17]], [35, [7, 7, 17]],
+        [33, [8, 9, 7]], [33, [7, 1]], [34, [11, 12]], [34, [16, 10]], [16, [8, 9]], [16, [7, 7]],
+        [44, [8, 9]], [42, [8, 7]], [43, [9, 7]], [164, [8, 9]], [163, [17, 7]], [171, [33, 8]],
+        [165, [11, 9]], [168, [12, 8]], [166, [16, 8]], [166, [11, 7]], [167, [16, 9]], [167, [12, 7]],
+        [18, [14, 9]], [18, [13, 7]], [26, [15, 8]], [20, [18, 1]], [19, [14, 7]], [19, [13, 8]], [21, [13, 9]],
+        [22, [18, 7]], [23, [18, 9]], [24, [18, 12]], [182, [14, 8]], [174, [18, 8]], [173, [18, 7]], [172, [18, 9]],
+        [183, [2, 3]], [183, [5, 6]], [189, [12, 8]], [194, [11, 9]], [190, [12, 8, 8]], [192, [189, 8]], [191, [189, 7]], [193, [14, 12, 8]], [195, [11, 9, 9]], [196, [194, 9]]
+    ];
+    window.RF_PICK={ META:META, TEMPLATES:TEMPLATES, COMMON:COMMON };
+
+    var picker, search, tabsEl, body, target=null, activeTab="common";
+    function Build()
+    {
+        picker=document.createElement("div");
+        picker.id="rfPicker";
+        picker.className="rf-picker";
+        picker.hidden=true;
+        picker.setAttribute("role", "dialog");
+        picker.setAttribute("aria-label", "Choose a particle");
+        search=document.createElement("input");
+        search.type="search";
+        search.className="rf-pick-search";
+        search.placeholder="Search: pi+, omega, lambda, K*, jpsi\u2026";
+        search.setAttribute("aria-label", "Search particles");
+        tabsEl=document.createElement("div");
+        tabsEl.className="rf-pick-tabs";
+        tabsEl.setAttribute("role", "tablist");
+        body=document.createElement("div");
+        body.className="rf-pick-body";
+        picker.appendChild(search);
+        picker.appendChild(tabsEl);
+        picker.appendChild(body);
+        document.body.appendChild(picker);
+
+        TABS.forEach(function(t){
+            var b=document.createElement("button");
+            b.type="button";
+            b.className="rf-pick-tab";
+            b.textContent=t[1];
+            b.dataset.tab=t[0];
+            b.setAttribute("role", "tab");
+            b.addEventListener("click", function(){ activeTab=t[0]; search.value=""; Fill(); search.focus(); });
+            tabsEl.appendChild(b);
+        });
+        search.addEventListener("input", Fill);
+        search.addEventListener("keydown", function(e){
+            if(e.key === "Enter")
+            {
+                var first=body.querySelector(".rf-pick-item");
+                if(first) { e.preventDefault(); first.click(); }
+            }
+            else if(e.key === "ArrowDown")
+            {
+                var f=body.querySelector(".rf-pick-item");
+                if(f) { e.preventDefault(); f.focus(); }
+            }
+        });
+        picker.addEventListener("keydown", function(e){
+            if(e.key === "Escape") { e.preventDefault(); Close(true); }
+        });
+    }
+
+    function Options() { return [].slice.call(target.options).map(function(o){ return { gid:parseInt(o.value, 10), label:o.text.trim() }; }); }
+    function LabelMap()
+    {
+        var m={};
+        Options().forEach(function(o){ m[o.gid]=o.label; });
+        return m;
+    }
+    function Recent()
+    {
+        try { return JSON.parse(localStorage.getItem("rfRecent") || "[]"); } catch(e) { return []; }
+    }
+    function Remember(gid)
+    {
+        var r=Recent().filter(function(g){ return g !== gid; });
+        r.unshift(gid);
+        try { localStorage.setItem("rfRecent", JSON.stringify(r.slice(0, 8))); } catch(e) {}
+    }
+    // 0 = exact name/alias, 1 = alias prefix, 2 = name contains, -1 = no match
+    function Rank(gid, label, q)
+    {
+        var aliases=META[gid] ? META[gid][1].split(" ") : [];
+        var name=label.toLowerCase();
+        if(name === q || aliases.indexOf(q) >= 0)
+            return 0;
+        if(aliases.some(function(a){ return a.indexOf(q) === 0; }))
+            return 1;
+        return name.indexOf(q) >= 0 ? 2 : -1;
+    }
+    function ByRank(list, key, q)
+    {
+        return list.map(function(x, i){ var k=key(x); return { x:x, r:Rank(k[0], k[1], q), i:i }; })
+            .filter(function(e){ return e.r >= 0; })
+            .sort(function(a, b){ return a.r - b.r || a.i - b.i; })
+            .map(function(e){ return e.x; });
+    }
+
+    function Section(title) { var s=document.createElement("div"); s.className="rf-pick-sec"; s.textContent=title; body.appendChild(s); }
+    function Grid(cls) { var g=document.createElement("div"); g.className="rf-pick-grid" + (cls ? " " + cls : ""); body.appendChild(g); return g; }
+    function Item(grid, o)
+    {
+        var p=(window.RF_PDG || {})[o.gid] || {};
+        var b=document.createElement("button");
+        b.type="button";
+        b.className="rf-pick-item" + (p.q > 0 ? " q-pos" : p.q < 0 ? " q-neg" : "") + (p.res ? " is-res" : "") + (String(o.gid) === target.value ? " current" : "");
+        var n=document.createElement("span");
+        n.className="n";
+        n.textContent=o.label;
+        var s=document.createElement("span");
+        s.className="s";
+        s.textContent=p.m === undefined ? "unspecified" : (p.m * 1000 < 10 ? (p.m * 1000).toFixed(2) : Math.round(p.m * 1000)) + " MeV" + (p.q ? " \u00B7 " + (p.q > 0 ? "+" : "") + p.q : "");
+        var top=document.createElement("span");
+        top.className="top";
+        top.appendChild(n);
+        var jpc=window.RF_JPC_TEXT ? window.RF_JPC_TEXT(o.gid) : "";
+        if(jpc)
+        {
+            var j=document.createElement("span");
+            j.className="jpc";
+            j.title="J^PC";
+            j.textContent=jpc;
+            top.appendChild(j);
+        }
+        b.appendChild(top);
+        b.appendChild(s);
+        b.addEventListener("click", function(){ Pick(o.gid); });
+        grid.appendChild(b);
+    }
+    function TemplateItem(grid, t, labels)
+    {
+        var b=document.createElement("button");
+        b.type="button";
+        b.className="rf-pick-item tpl";
+        var n=document.createElement("span");
+        n.className="n";
+        n.textContent=labels[t[0]] + " \u2192 " + t[1].map(function(g){ return labels[g]; }).join(" ");
+        var s=document.createElement("span");
+        s.className="s";
+        s.textContent="sets " + labels[t[0]] + " and fills its decay";
+        b.appendChild(n);
+        b.appendChild(s);
+        b.addEventListener("click", function(){ ApplyTemplate(t); });
+        grid.appendChild(b);
+    }
+    function UsableTemplates(labels)
+    {
+        return TEMPLATES.filter(function(t){
+            return labels[t[0]] !== undefined && t[1].every(function(g){ return labels[g] !== undefined; });
+        });
+    }
+
+    function Fill()
+    {
+        [].forEach.call(tabsEl.children, function(b){ b.classList.toggle("active", !search.value && b.dataset.tab === activeTab); });
+        body.innerHTML="";
+        var opts=Options(), labels=LabelMap(), q=search.value.trim().toLowerCase();
+        var templates=UsableTemplates(labels);
+        if(q)
+        {
+            var hits=ByRank(opts, function(o){ return [o.gid, o.label]; }, q);
+            var tHits=ByRank(templates, function(t){ return [t[0], labels[t[0]]]; }, q);
+            if(hits.length)
+            {
+                Section("Particles");
+                var g=Grid();
+                hits.forEach(function(o){ Item(g, o); });
+            }
+            if(tHits.length)
+            {
+                Section("Decays");
+                var tg=Grid("tpl");
+                tHits.forEach(function(t){ TemplateItem(tg, t, labels); });
+            }
+            if(!hits.length && !tHits.length)
+            {
+                var e=document.createElement("div");
+                e.className="rf-pick-empty";
+                e.textContent="Nothing matches \u201C" + search.value + "\u201D.";
+                body.appendChild(e);
+            }
+            return;
+        }
+        if(activeTab === "decays")
+        {
+            var cur=parseInt(target.value, 10), mine=templates.filter(function(t){ return t[0] === cur; });
+            if(mine.length)
+            {
+                Section("Decays of " + labels[cur]);
+                var mg=Grid("tpl");
+                mine.forEach(function(t){ TemplateItem(mg, t, labels); });
+            }
+            Section(mine.length ? "Other common decays" : "Common decays");
+            var og=Grid("tpl");
+            templates.filter(function(t){ return t[0] !== cur; }).forEach(function(t){ TemplateItem(og, t, labels); });
+            return;
+        }
+        if(activeTab === "common")
+        {
+            var recent=Recent().filter(function(g){ return labels[g] !== undefined; });
+            if(recent.length)
+            {
+                Section("Recently used");
+                var rg=Grid();
+                recent.forEach(function(g){ Item(rg, { gid:g, label:labels[g] }); });
+            }
+            Section("Common");
+            var cg=Grid();
+            COMMON.filter(function(g){ return labels[g] !== undefined; }).forEach(function(g){ Item(cg, { gid:g, label:labels[g] }); });
+            return;
+        }
+        var list=opts.filter(function(o){ return (META[o.gid] || ["meson"])[0] === activeTab; });
+        Section(TABS.filter(function(t){ return t[0] === activeTab; })[0][1]);
+        var lg=Grid();
+        list.forEach(function(o){ Item(lg, o); });
+    }
+
+    function SetSelect(sel, gid)
+    {
+        sel.value=String(gid);
+        sel.dispatchEvent(new Event("change", { bubbles:true }));
+    }
+    function Pick(gid)
+    {
+        var sel=target;
+        Close(true);
+        SetSelect(sel, gid);
+        Remember(gid);
+    }
+    function ApplyTemplate(t)
+    {
+        var sel=target;
+        Close(false);
+        SetSelect(sel, t[0]);
+        Remember(t[0]);
+        var chk=sel.nextElementSibling && sel.nextElementSibling.nextElementSibling;
+        if(!chk || chk.type !== "checkbox")
+            return;
+        if(!chk.checked)
+            chk.click();
+        var level=parseInt(sel.id.split("_")[1], 10);
+        var line=$("DecayLine" + chk.id.split("_")[0] + "_" + (level + 1));
+        if(!line)
+            return;
+        // clear existing products, then add one per daughter through the builder's own buttons
+        for(var guard=0; line.querySelector("select") && guard < 50; guard++)
+            line.querySelector('input[id^="remove"]').click();
+        t[1].forEach(function(g){
+            line.querySelector('input[id^="add"]').click();
+            var sels=line.querySelectorAll("select");
+            SetSelect(sels[sels.length - 1], g);
+        });
+        sel.focus();
+    }
+
+    var anchor=null;
+    function Place()
+    {
+        var r=(anchor || target).getBoundingClientRect(), pw=picker.offsetWidth, ph=picker.offsetHeight;
+        var left=Math.min(Math.max(8, r.left), window.innerWidth - pw - 8);
+        var top=r.bottom + 4;
+        if(top + ph > window.innerHeight - 8)
+            top=Math.max(8, r.top - ph - 4);
+        picker.style.left=left + "px";
+        picker.style.top=top + "px";
+    }
+    function Open(sel)
+    {
+        if(!picker)
+            Build();
+        target=sel;
+        anchor=null;
+        search.hidden=false;
+        tabsEl.hidden=false;
+        search.value="";
+        activeTab="common";
+        Fill();
+        picker.hidden=false;
+        Place();
+        search.focus();
+    }
+    // after the decay box is ticked (the builder has already made an empty decay line): offer common decays or keep it empty
+    function OpenDecayChooser(sel, chk)
+    {
+        target=sel;
+        var labels=LabelMap(), gid=parseInt(sel.value, 10);
+        var mine=UsableTemplates(labels).filter(function(t){ return t[0] === gid; });
+        if(!mine.length)
+            return;
+        if(!picker)
+            Build();
+        anchor=chk;
+        search.hidden=true;
+        tabsEl.hidden=true;
+        body.innerHTML="";
+        Section("How does " + labels[gid] + " decay?");
+        var g=Grid("tpl");
+        mine.forEach(function(t){ TemplateItem(g, t, labels); });
+        var c=document.createElement("button");
+        c.type="button";
+        c.className="rf-pick-item tpl custom";
+        c.innerHTML='<span class="n">Custom</span><span class="s">empty decay: add the particles yourself</span>';
+        c.addEventListener("click", function(){
+            Close(false);
+            var line=$("DecayLine" + chk.id.split("_")[0] + "_" + (parseInt(sel.id.split("_")[1], 10) + 1));
+            var add=line && line.querySelector('input[id^="add"]');
+            if(add)
+                add.focus();
+        });
+        g.appendChild(c);
+        picker.hidden=false;
+        Place();
+        g.firstChild.focus();
+    }
+    function Close(refocus)
+    {
+        if(!picker || picker.hidden)
+            return;
+        picker.hidden=true;
+        if(refocus && target)
+            target.focus();
+    }
+    function IsProductSelect(el) { return el && el.tagName === "SELECT" && /^fPart/.test(el.id) && $("DecayLevels").contains(el); }
+
+    // right-click / long-press menu (from SubmitReaction.html); it drives the product's own m/M button and decay box
+    var triMenu=null, triSel=null;
+    function TriButton(sel) { var b=sel.nextElementSibling; return b && b.type === "button" && /mM/.test(b.id) ? b : null; }
+    function DecayBox(sel) { var b=TriButton(sel), c=b && b.nextElementSibling; return c && c.type === "checkbox" ? c : null; }
+    function BuildTriMenu()
+    {
+        triMenu=document.createElement("div");
+        triMenu.className="rf-tri-menu";
+        triMenu.setAttribute("role", "menu");
+        triMenu.hidden=true;
+        triMenu.innerHTML='<div class="rf-tri-head"></div>'
+            + '<button type="button" role="menuitemcheckbox" data-act="1" style="--c:#d9534f">Missing (m)</button>'
+            + '<button type="button" role="menuitemcheckbox" data-act="2" style="--c:#8e44ad">Not mass constrained (M)</button>'
+            + '<button type="button" role="menuitemcheckbox" data-act="decay">Decays</button>';
+        document.body.appendChild(triMenu);
+        triMenu.addEventListener("click", function(e){
+            var b=e.target.closest("button");
+            if(!b || !triSel)
+                return;
+            var sel=triSel;
+            CloseTriMenu();
+            if(b.dataset.act === "decay")
+            {
+                var chk=DecayBox(sel);
+                if(!chk)
+                    return;
+                chk.click();
+                if(chk.checked)
+                    OpenDecayChooser(sel, chk);
+                return;
+            }
+            var tri=TriButton(sel);
+            if(!tri)
+                return;
+            var cur=parseInt(tri.getAttribute("state"), 10) || 0, want=parseInt(b.dataset.act, 10);
+            if(cur === want)
+                want=0;
+            // the button cycles none -> m -> M
+            for(var i=(want - cur + 3) % 3; i > 0; i--)
+                tri.click();
+        });
+        triMenu.addEventListener("keydown", function(e){ if(e.key === "Escape") { e.preventDefault(); var s=triSel; CloseTriMenu(); if(s) s.focus(); } });
+    }
+    function OpenTriMenu(sel, x, y)
+    {
+        Close(false);
+        if(!triMenu)
+            BuildTriMenu();
+        triSel=sel;
+        var tri=TriButton(sel), chk=DecayBox(sel), state=tri ? (parseInt(tri.getAttribute("state"), 10) || 0) : 0;
+        triMenu.querySelector(".rf-tri-head").textContent=sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex].text : "Particle";
+        [].forEach.call(triMenu.querySelectorAll("button"), function(b){
+            var on=b.dataset.act === "decay" ? !!(chk && chk.checked) : state === parseInt(b.dataset.act, 10);
+            b.classList.toggle("on", on);
+            b.setAttribute("aria-checked", on);
+        });
+        triMenu.hidden=false;
+        triMenu.style.left=Math.max(8, Math.min(x + 2, window.innerWidth - triMenu.offsetWidth - 8)) + "px";
+        triMenu.style.top=(y + 2 + triMenu.offsetHeight > window.innerHeight - 8 ? Math.max(8, y - triMenu.offsetHeight) : y + 2) + "px";
+        triMenu.querySelector("button").focus({preventScroll:true});
+    }
+    function CloseTriMenu()
+    {
+        if(triMenu)
+            triMenu.hidden=true;
+        triSel=null;
+    }
+    document.addEventListener("contextmenu", function(e){
+        if(!IsProductSelect(e.target))
+            return;
+        e.preventDefault();
+        OpenTriMenu(e.target, e.clientX, e.clientY);
+    });
+    // touch screens have no right-click: a long press opens the same menu
+    var longPress={timer:null, fired:false};
+    document.addEventListener("touchstart", function(e){
+        if(!IsProductSelect(e.target))
+            return;
+        var sel=e.target, t=e.touches[0];
+        longPress.fired=false;
+        clearTimeout(longPress.timer);
+        longPress.timer=setTimeout(function(){ longPress.fired=true; OpenTriMenu(sel, t.clientX, t.clientY); }, 550);
+    }, {passive:true});
+    document.addEventListener("touchmove", function(){ clearTimeout(longPress.timer); }, {passive:true});
+    document.addEventListener("touchend", function(e){
+        clearTimeout(longPress.timer);
+        // stops the emulated click that would open the picker
+        if(longPress.fired)
+        {
+            e.preventDefault();
+            longPress.fired=false;
+        }
+    });
+    window.addEventListener("scroll", function(){ CloseTriMenu(); });
+
+    document.addEventListener("mousedown", function(e){
+        if(triMenu && !triMenu.hidden && !triMenu.contains(e.target))
+            CloseTriMenu();
+        if(IsProductSelect(e.target))
+        {
+            if(e.button !== 0)
+                return;
+            e.preventDefault();
+            if(picker && !picker.hidden && target === e.target)
+                Close(true);
+            else
+                Open(e.target);
+        }
+        else if(picker && !picker.hidden && !picker.contains(e.target))
+        {
+            Close(false);
+        }
+    });
+    document.addEventListener("keydown", function(e){
+        if(IsProductSelect(e.target) && !e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "Enter" || e.key === " " || e.key === "ArrowDown" || e.key === "F4"))
+        {
+            e.preventDefault();
+            Open(e.target);
+        }
+    });
+    document.addEventListener("click", function(e){
+        var el=e.target;
+        // only real clicks: the picker's own templates tick boxes programmatically
+        if(!e.isTrusted || !el || el.type !== "checkbox" || !/^DecayfPart/.test(el.id) || !el.checked || !$("DecayLevels").contains(el))
+            return;
+        var sel=el.previousElementSibling && el.previousElementSibling.previousElementSibling;
+        if(sel && sel.tagName === "SELECT")
+            OpenDecayChooser(sel, el);
+    });
+    window.addEventListener("resize", function(){ if(picker && !picker.hidden) Place(); });
+    window.addEventListener("scroll", function(){ if(picker && !picker.hidden) Place(); }, true);
+})();
+</script>
+<script src="./js/rfBuilder.js?v=7" data-mode="C"></script>
 </body>
 
 </html>

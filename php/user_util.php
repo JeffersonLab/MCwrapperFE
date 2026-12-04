@@ -1,6 +1,20 @@
 
 <?php
 require_once "writerConnection.php";
+
+// rh9 auth may set only REMOTE_USER (possibly user@REALM); everything below reads PHP_AUTH_USER
+if ( empty($_SERVER['PHP_AUTH_USER']) )
+{
+    foreach ( array('REMOTE_USER', 'REDIRECT_REMOTE_USER') as $k )
+    {
+        if ( !empty($_SERVER[$k]) )
+        {
+            $_SERVER['PHP_AUTH_USER'] = preg_replace('/@.*$/', '', (string)$_SERVER[$k]);
+            break;
+        }
+    }
+}
+
 function RecallProject($conn)
 {
     
@@ -9,14 +23,15 @@ function RecallProject($conn)
     die("Connection failed: " . mysqli_connect_error());
     }
 
-    $usrcheck="SELECT UName FROM Project where ID=" . $_GET["projID"];
+    $projID = intval($_GET["projID"]);
+    $usrcheck="SELECT UName FROM Project where ID=" . $projID;
     $checkres=$conn->query($usrcheck);
 
     $urow = $checkres->fetch_assoc();
     if( $_SERVER['PHP_AUTH_USER'] == $urow["UName"])
     {
         //echo "<br> InTestReset()<br>";
-        $sql = "UPDATE Project Set Tested=2 WHERE ID=" . $_GET["projID"];
+        $sql = "UPDATE Project Set Tested=2 WHERE ID=" . $projID;
         //echo $sql . "<br>";
 
         $result = $conn->query($sql);
@@ -40,14 +55,15 @@ function DeclareComplete($conn)
     die("Connection failed: " . mysqli_connect_error());
     }
 
-    $usrcheck="SELECT UName FROM Project where ID=" . $_GET["projID"];
+    $projID = intval($_GET["projID"]);
+    $usrcheck="SELECT UName FROM Project where ID=" . $projID;
     $checkres=$conn->query($usrcheck);
 
     $urow = $checkres->fetch_assoc();
     if( $_SERVER['PHP_AUTH_USER'] == $urow["UName"])
     {
         //echo "<br> InTestReset()<br>";
-        $sql = "UPDATE Project Set Tested=4, Completed_Time=NOW() WHERE ID=" . $_GET["projID"];
+        $sql = "UPDATE Project Set Tested=4, Completed_Time=NOW() WHERE ID=" . $projID;
         //echo $sql . "<br>";
 
         $result = $conn->query($sql);
@@ -63,21 +79,14 @@ function DeclareComplete($conn)
 }
 function CopyProject()
 {
-    return "https://halldweb.jlab.org/gluex_sim/SubmitSim.html?mod=2&prefill=" . $_GET["projID"] ;
+    return "https://halldweb-rh9.jlab.org/gluex_sim/SubmitSim.html?mod=2&prefill=" . intval($_GET["projID"]) ;
    
 }
-function getMCconfig()
+function getMCconfig($conn)
 {
-    $cmdstr='python /group/halld/www/halldweb/html/gluex_sim/MCDispatcher.py writeconfig -rlim ' . $_GET["projID"];
-    $command = escapeshellcmd($cmdstr);
-    #echo $command;
-    #echo "<br>";
-    $output = shell_exec($command);
-    #echo "done with shell exec";
-    #echo "<br>";
-    #echo $output;
-    return nl2br($output);
-    
+    require_once "mcConfig.php";
+    $text = mcConfigText($conn, intval($_GET["projID"]));
+    return $text === null ? "Error.  No such project" : $text;
 }
 function CancelProject($conn)
 {
@@ -87,7 +96,8 @@ function CancelProject($conn)
     die("Connection failed: " . mysqli_connect_error());
     }
 
-    $usrcheck="SELECT UName FROM Project where ID=" . $_GET["projID"];
+    $projID = intval($_GET["projID"]);
+    $usrcheck="SELECT UName FROM Project where ID=" . $projID;
     $checkres=$conn->query($usrcheck);
 
     $urow = $checkres->fetch_assoc();
@@ -95,7 +105,7 @@ function CancelProject($conn)
     {
 
 
-        $compSQL="SELECT COUNT(ID) from Attempts where Status='4' && ExitCode=0 && Job_ID in (SELECT ID FROM Jobs where Project_ID=". $_GET["projID"] .");";
+        $compSQL="SELECT COUNT(ID) from Attempts where Status='4' && ExitCode=0 && Job_ID in (SELECT ID FROM Jobs where Project_ID=". $projID .");";
 
         $result = $conn->query($compSQL);
         $row = $result->fetch_assoc();
@@ -107,7 +117,7 @@ function CancelProject($conn)
         }
 
         //echo "<br> InTestReset()<br>";
-        $sql = "UPDATE Project Set Tested=3 WHERE ID=" . $_GET["projID"];
+        $sql = "UPDATE Project Set Tested=3 WHERE ID=" . $projID;
         //echo $sql . "<br>";
 
         $result = $conn->query($sql);
@@ -138,7 +148,7 @@ function CancelProject($conn)
     }
     else if($_GET["Mode"]=="MC.config")
     {
-        $out=getMCconfig();
+        $out=getMCconfig($conn);
     }
     else if($_GET["Mode"]=="CopyProject")
     {

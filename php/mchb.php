@@ -71,6 +71,38 @@ if ($LSresult->num_rows > 0) {
 }
 $data["LastSub"]=$LS_data;
 
+// ages computed by the DB so the browser's clock/timezone does not matter; newest run first
+$hb = array();
+foreach (array("MCOverlord", "MCDrone", "MCSubmitter") as $hbTable) {
+    $runs = array();
+    $hbRes = $conn->query("SELECT Status, TIMESTAMPDIFF(SECOND, StartTime, NOW()) AS age,
+        TIMESTAMPDIFF(SECOND, StartTime, COALESCE(EndTime, NOW())) AS dur FROM " . $hbTable . " ORDER BY ID DESC LIMIT 1");
+    if ($hbRes) {
+        while ($r = $hbRes->fetch_assoc()) {
+            $runs[] = array("status" => $r["Status"], "age" => intval($r["age"]), "dur" => intval($r["dur"]));
+        }
+        $hbRes->free();
+    }
+    $hb[$hbTable] = $runs;
+}
+$data["hb"]=$hb;
+
+// MCLogLibrarian keeps one row per process and bumps LastBeat every poll
+$data["librarian"] = null;
+try {
+    $libRes = $conn->query("SELECT Host, Status, Busy, TIMESTAMPDIFF(SECOND, LastBeat, NOW()) AS beat,
+        TIMESTAMPDIFF(SECOND, StartTime, NOW()) AS up FROM MCLibrarian ORDER BY LastBeat DESC LIMIT 1");
+    if ($libRes && ($r = $libRes->fetch_assoc())) {
+        $q = $conn->query("SELECT COUNT(*) n, TIMESTAMPDIFF(SECOND, MIN(Creation_Time), NOW()) oldest FROM LogRequests WHERE Status = 'queued'");
+        $qr = $q ? $q->fetch_assoc() : null;
+        $data["librarian"] = array("host" => $r["Host"], "status" => $r["Status"], "busy" => intval($r["Busy"]),
+            "beat" => intval($r["beat"]), "up" => intval($r["up"]),
+            "queued" => $qr ? intval($qr["n"]) : 0, "oldestQueued" => ($qr && $qr["oldest"] !== null) ? intval($qr["oldest"]) : null);
+    }
+} catch (Throwable $e) {
+    // table not created yet: the card shows "no heartbeats"
+}
+
 $conn->close();
 
 echo json_encode($data);
